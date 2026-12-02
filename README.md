@@ -1,140 +1,148 @@
 # Causeway
 
-跨平台网络通路控制台。Go + Fyne 桌面 GUI + Bubble Tea TUI + Web 控制台，统一管理节点、分流、DNS 接管、规则数据源与网络模式。
+Causeway 是一个面向桌面和小型网络环境的网络通路控制台：把节点、分流、DNS、规则源和不同网络场景统一到一个界面里，减少手工维护多套代理配置的成本。
 
-支持节点协议：`trojan`、`vless`、`vmess`、`shadowsocks`、`hysteria2`、`tuic`、`socks`、`http`。sing-box 1.14 已移除 ShadowsocksR，`ssr://` 会明确拒绝。
+它提供桌面 GUI、终端 TUI 和浏览器控制台三种入口；Linux 上由本机 `sing-box` 执行数据面。
 
-![Causeway GUI 总览](docs/images/gui-overview.png)
+![Causeway 总览](docs/images/gui-overview.png)
 
-标题栏和底部状态栏显示当前版本与构建号，例如 `v0.1.0 · build 20261202-15c6aa8`。
+## 适合谁
 
-## 特性
+- 需要在公司代理、家庭网络、酒店网络之间切换的用户。
+- 希望国内流量直连、海外流量走节点，并统一管理广告拦截的人。
+- 需要把分流规则、GeoIP/GeoSite 和多个规则源集中维护的人。
+- 希望在 Linux 桌面上用一个应用代替多份脚本和手工配置的人。
 
-- **桌面 GUI**：InkBridge 风格无边框标题栏，主屏居中，拖动、最小化、最大化、关闭与边缘缩放；六个功能页。
-- **TUI**：Bubble Tea 全屏界面，7 个屏幕，窄屏单列 / 宽屏双列自适应。
-- **Web UI**：内置设计稿页面与实时状态注入，普通用户启动，写操作走同一特权后端。
-- **普通用户启动**：GUI/TUI/Web 不需要整窗 root；需要系统级写操作时用 `sudo -A` 单独弹出 askpass，或回退 `pkexec`。
-- **五模式分流**：智能分流、代理境外、海外旅行、全局代理、流量直连；用户策略分代理 / 直连 / 拦截三组。
-- **四类网络桥接**：公司、家庭、酒店旅馆、未知网络；未知网络固定最右，默认 fail-closed。
-- **DNS 接管**：TUN + `dns_mode: hijack`，显式 DNS 地址配置 `hijack-dns` 路由，国内直连、海外走节点、广告域名 DROP；支持 DNS 备份/恢复与泄漏检查。
-- **多源合并**：同一类别多个 URL 下载后规范化、去重、排序合并；合并结果未变化时不重写 rule-set。GeoIP/GeoSite 多镜像取首个有效源，数据库未变化时跳过导出。
-- **原子写入**：配置与规则集通过临时文件 + rename 发布，中断不会留下半写配置。
-- **Linux 数据面**：由本机 `sing-box` 执行；arm64 deb 内置 sing-box 1.14.6。
+## 主要功能
+
+### 一个界面管理整条通路
+
+- **节点**：Trojan、VLESS、VMess、Shadowsocks、Hysteria2、TUIC、SOCKS、HTTP。
+- **分流**：智能分流、代理境外、海外旅行、全局代理、流量直连五种模式。
+- **网络场景**：公司、家庭、酒店旅馆、未知网络四套策略。
+- **DNS 接管**：本机接管 DNS，国内直连、海外走节点、广告域名拦截。
+- **规则数据源**：同一类别的多个来源自动合并去重；内容没变化时不会反复改写规则。
+- **诊断**：服务状态、运行日志、站点连通性、DNS 泄漏检查。
+
+### 三种使用入口
+
+- **桌面 GUI**：完整配置界面，主屏居中，支持拖动、最大化和边缘缩放。
+- **TUI**：适合 SSH 或轻量终端环境，7 个功能屏，窄终端和宽终端都能用。
+- **Web 控制台**：浏览器打开本机地址即可查看和操作，适合远程维护。
 
 ![规则数据源](docs/images/gui-rules-sources.png)
 
-## 当前状态
+## 网络场景
 
-| 平台 | UI / 配置模型 | 数据面 |
-|---|---|---|
-| Linux | 可用 | 已接入 sing-box TUN / mixed |
-| Windows | 可编译 | 适配层待实现 |
-| macOS | 可编译 | 适配层待实现 |
+| 场景 | 默认策略 |
+|---|---|
+| 公司 | 优先使用公司代理；代理不可用时不静默回退 |
+| 家庭 | 可信家庭网络直连；可配置为走节点 |
+| 酒店旅馆 | 先完成门户认证，再切换直连节点 |
+| 未知网络 | 默认阻断，避免把流量发到不可信网络；可手动覆盖 |
 
-## 快速开始
+Causeway 会记录网络指纹。再次回到同一网络时，自动套用对应策略。
 
-### 构建
+![网络桥接](docs/images/gui-bridge.png)
 
-需要 Go 1.24+、CGO、OpenGL 与 X11 开发库：
+## 分流方式
+
+- **智能分流**：GFW 和 gfwlist 域名走节点，其余直连。
+- **代理境外**：中国域名/IP 直连，其余走节点。
+- **海外旅行**：与代理境外类似，适合境外网络环境。
+- **全局代理**：系统规则之外全部走节点。
+- **流量直连**：系统规则之外全部直连。
+
+用户规则分为代理、直连、拦截三组，可以按域名、IP 或规则集添加；同一个请求按“第一个命中”生效。
+
+## DNS 接管
+
+启用后，Causeway 用本机 TUN 接管系统 DNS：
+
+- 国内域名使用国内 DNS。
+- 海外域名通过节点解析，减少污染和泄漏。
+- 广告域名直接拦截。
+- 停止或关闭接管后可以恢复系统原来的 DNS 设置。
+- 内置 DNS 泄漏检查，便于确认接管是否真正生效。
+
+## 规则数据源
+
+支持 `chnroute`、`chnroute6`、`chnlist`、`gfwlist`、`GeoIP`、`GeoSite`、`adlist`。
+
+同一类别可以配置多个来源：
+
+- 多个来源会合并、去重后生成一份规则。
+- GeoIP/GeoSite 可以使用多个镜像，自动选择可用源。
+- 来源内容没有变化时不会重复改写规则文件。
+- 某个来源暂时不可用时保留已有规则，不会用空数据覆盖。
+
+## 安装
+
+Debian / arm64 安装包：
 
 ```bash
-sudo apt install gcc pkg-config libgl1-mesa-dev libx11-dev libxcursor-dev \
-  libxrandr-dev libxinerama-dev libxi-dev libxkbcommon-dev libxxf86vm-dev
-
-scripts/build-binary.sh dist/causeway
+sudo dpkg -i causeway_0.1.0_arm64.deb
 ```
 
-版本号来自 `version.txt`；build 号默认是 `YYYYMMDD-短提交SHA`，也可以通过 `VERSION` / `BUILD_ID` 覆盖。构建号显示在 GUI 标题栏与状态栏、TUI 顶栏、Web 顶栏和 `causeway version`。
-
-### Debian / arm64
+首次配置：
 
 ```bash
-scripts/build-deb.sh arm64 /path/to/sing-box-arm64
-# dist/causeway_0.1.0_arm64.deb
-sudo dpkg -i dist/causeway_0.1.0_arm64.deb
 sudo causeway import 'trojan://password@host:443?sni=example.com'
 sudo causeway test
 sudo systemctl enable --now causeway.service causewayd.service
 ```
 
-完整说明见 [docs/INSTALL.md](docs/INSTALL.md)。
-
-### 运行
+然后打开桌面应用 **Causeway**，或运行：
 
 ```bash
 causeway gui
 causeway tui
 causeway web 127.0.0.1:8787
-causeway status
 ```
 
-普通用户启动时，首次系统级操作通过 `sudo -A` 弹出 Fyne 授权框；sudo 免密时直接进入。密码只交给 sudo，不写入配置或日志。无图形会话时可先 `sudo -v` 缓存凭据，或使用 `sudo causeway tui`。
+从源码安装、依赖和卸载说明见 [安装文档](docs/INSTALL.md)。
 
-开发时可重定向目录，避免写 `/etc`：
+## 使用方式
 
-```bash
-export CAUSEWAY_CONFIG_DIR=$PWD/.dev/config
-export CAUSEWAY_STATE_DIR=$PWD/.dev/state
-export CAUSEWAY_RUNTIME_DIR=$PWD/.dev/run
-causeway gui
-```
+- 打开 GUI 后，在 **节点配置** 导入或编辑节点，先执行测试再保存。
+- 在 **分流规则** 选择模式和用户规则，保存后应用。
+- 在 **DNS 接管** 启用 DNS，并检查泄漏状态。
+- 在 **网络桥接** 为不同网络设置出口、DNS 和回退策略。
+- 在 **总览** 查看服务状态和各站点连通性。
+- 遇到问题时打开 **诊断日志** 查看真实服务日志。
 
-## 界面
-
-### GUI
-
-![网络桥接](docs/images/gui-bridge.png)
-
-### TUI
+TUI 使用 `1-7` 切换页面，`r` 刷新，`t` 测试，`a` 应用，`m` 切换分流模式，`q` 退出。
 
 ![TUI 诊断](docs/images/tui-diagnostics.png)
 
-TUI 使用 `1-7` 切页，`r` 刷新，`t` 测试，`a` 应用，`m` 切换分流模式，`q` 退出。诊断页读取真实 `journalctl -u causeway.service`。
-
-### Web
-
 ![Web 控制台](docs/images/web-dashboard.png)
 
-## 路径
+## 权限与安全
 
-- 配置：`/etc/causeway/config.json`（0600）
-- 状态 / 备份 / 规则集：`/var/lib/causeway/`
-- 运行配置：`/run/causeway/config.json`
-- 服务：`causeway.service`（sing-box 数据面）、`causewayd.service`（配置守护）
-- 本地代理：`127.0.0.1:2080`
-- TUN：`172.19.0.1/30`，DNS：`172.19.0.2`
+- GUI、TUI、Web 可以用普通用户启动，不需要整窗 admin/root。
+- 需要系统级操作时，Causeway 会单独请求授权；密码只交给系统提权工具，不写入配置或日志。
+- 节点密码、UUID 等敏感信息不会在界面中明文展示。
+- 配置和状态保存在本机，默认不对局域网开放 Web 控制台。
 
-## 文档
+## 当前支持情况
 
-- [安装与卸载](docs/INSTALL.md)
-- [架构与权限模型](docs/ARCHITECTURE.md)
+| 平台 | 界面 | 数据面 |
+|---|---|---|
+| Linux | GUI / TUI / Web | 已支持 |
+| Windows | 可编译 | 待适配 |
+| macOS | 可编译 | 待适配 |
+
+sing-box 1.14 已移除 ShadowsocksR，因此不支持 `ssr://` 链接。
+
+## 更多文档
+
+- [安装、升级与卸载](docs/INSTALL.md)
 - [配置参考](docs/CONFIGURATION.md)
-- [版本与构建号](docs/VERSIONING.md)
+- [架构与权限模型](docs/ARCHITECTURE.md)
+- [版本与发布](docs/VERSIONING.md)
 - [测试与验证](docs/TESTING.md)
 - [安全说明](SECURITY.md)
 - [变更记录](CHANGELOG.md)
-
-## 测试
-
-```bash
-GOTOOLCHAIN=local go test ./...
-GOTOOLCHAIN=local go vet ./...
-```
-
-测试覆盖 8 种协议导入、sing-box 配置检查、普通用户 askpass/helper、GUI 六页与标题栏、TUI 7 屏、Web API、DNS 接管、多源合并去重、无变化不重写规则，以及关闭 OpenWrt Passwall 后的代理 / TUN 连通性。测试方法与结果摘要见 [docs/TESTING.md](docs/TESTING.md)。
-
-## 安全
-
-- 配置目录权限 `0700`，配置文件 `0600`；凭据只在本地处理。
-- 不在日志、测试报告或仓库中提交真实节点地址、密码、UUID。
-- 特权 helper 通过 stdin/stdout JSON-line 通信；GUI/TUI/Web 进程本身不需要 root。
-- 发现安全问题请按 [SECURITY.md](SECURITY.md) 私下报告。
-
-## 第三方
-
-- 内置 CJK 字体 `internal/gui/assets/DroidSansFallbackFull.ttf`，Apache License 2.0，见 [NOTICE.md](NOTICE.md)。
-- 站点图标来自 `robinhoo1973/luci-app-causeway`（MIT），见 [NOTICE.md](NOTICE.md)。
-- 运行时调用系统 `sing-box`，不把 sing-box 链接进本程序。
 
 ## License
 
