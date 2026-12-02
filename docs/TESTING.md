@@ -81,7 +81,7 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./internal/app ./internal/tui .
 GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./internal/app ./internal/tui ./internal/webui ./internal/platform ./internal/config ./internal/core ./internal/version
 ```
 
-GUI 的 Windows/macOS 构建需要对应平台的 CGO 图形工具链，必须在 Windows/macOS 或 CI runner 上完成。
+GUI 的 Windows/macOS 构建需要对应平台的 CGO 图形工具链；`.github/workflows/platform-build.yml` 在 macOS/Windows runner 上构建原生二进制。
 
 ## CI
 

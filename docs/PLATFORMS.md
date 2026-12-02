@@ -8,7 +8,7 @@
 | Windows | GUI / TUI / Web | 进程管理 + sing-box TUN | UAC 提权 |
 | macOS | GUI / TUI / Web | 进程管理 + sing-box TUN | 普通用户 + sudo askpass |
 
-Linux 已做完整端到端测试；Windows/macOS 适配层已加入，非 GUI 包通过交叉编译检查，GUI 需要对应平台 CGO 工具链。当前开发主机不是 Windows/macOS，仍需在对应系统做真机连通性验收。
+Linux 已做完整端到端测试；Windows/macOS 适配层已加入，非 GUI 包通过交叉编译检查，GUI 需要对应平台 CGO 工具链。`.github/workflows/platform-build.yml` 会在 macOS/Windows runner 上构建原生二进制；当前开发主机不是 Windows/macOS，仍需在对应系统做真机连通性验收。
 
 ## Windows
 

@@ -1,0 +1,52 @@
+name: platform-build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Test non-GUI packages
+        run: GOTOOLCHAIN=local go test ./internal/core ./internal/app ./internal/config ./internal/platform
+      - name: Build macOS binary
+        run: scripts/build-macos.sh dist/causeway-darwin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: causeway-macos
+          path: dist/causeway-darwin
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install MinGW
+        run: choco install mingw -y --no-progress
+      - name: Test non-GUI packages
+        shell: bash
+        run: GOTOOLCHAIN=local go test ./internal/core ./internal/app ./internal/config ./internal/platform
+      - name: Build Windows binary
+        shell: pwsh
+        run: |
+          $env:PATH = "C:\ProgramData\chocolatey\bin;$env:PATH"
+          scripts\build-windows.ps1 -Out dist\causeway.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: causeway-windows
+          path: dist/causeway.exe
+          if-no-files-found: error
