@@ -1,0 +1,22 @@
+[Unit]
+Description=Causeway configuration daemon
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+RuntimeDirectory=causeway
+RuntimeDirectoryMode=0750
+StateDirectory=causeway
+StateDirectoryMode=0750
+ConfigurationDirectory=causeway
+ConfigurationDirectoryMode=0700
+ExecStart=/usr/bin/causeway daemon
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

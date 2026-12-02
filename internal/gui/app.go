@@ -2,7 +2,9 @@ package gui
 
 import (
 	"fmt"
+	"os"
 	"strings"
+	"sync/atomic"
 
 	"fyne.io/fyne/v2"
 	fyneapp "fyne.io/fyne/v2/app"
@@ -19,20 +21,28 @@ import (
 type App struct {
 	fyneApp fyne.App
 	win     fyne.Window
-	svc     *svcapp.Service
+	svc     svcapp.Backend
 	status  svcapp.ServiceStatus
 	current string
 
-	headerTitle *canvas.Text
-	headerDesc  *widget.Label
-	headerExtra *fyne.Container
-	scroll      *container.Scroll
-	navButtons  map[string]*widget.Button
+	headerTitle   *canvas.Text
+	headerEyebrow *canvas.Text
+	headerDesc    *widget.Label
+	headerExtra   *fyne.Container
+	scroll        *container.Scroll
+	navButtons    map[string]*navItem
+
+	titleHost     *fyne.Container
+	customTitle   fyne.CanvasObject
+	resizeOverlay *fyne.Container
+	maxBtn        *widget.Button
+	maximized     bool
+	refreshing    atomic.Bool
 }
 
 var pageMeta = map[string]struct{ title, desc string }{
 	"overview":    {"网络通路一切正常", "公司代理可达，节点通过验证，分流规则已生效。下一个连接会自动使用当前通路。"},
-	"node":        {"导入、编辑并验证节点", "链接与密码只在本机处理；保存前会执行引擎配置检查。"},
+	"node":        {"导入、编辑并验证节点", "支持 trojan/vless/vmess/ss/hysteria2/tuic/socks/http；保存前执行引擎检查。"},
 	"rules":       {"五模式、有序流程与用户策略", "模式固定、首个命中、用户策略分代理/直连/拦截三组；保存与应用分离。"},
 	"dns":         {"DNS 由本机接管并按规则分流", "TUN 捕获 53/853；国内直连、海外走 Trojan、广告域名 DROP。"},
 	"bridge":      {"自动识别网络，按模式应用策略", "公司 / 家庭 / 酒店 / 未知四种模式各自配置出口、DNS、门户与回退。"},
@@ -40,45 +50,94 @@ var pageMeta = map[string]struct{ title, desc string }{
 }
 
 func Run() error {
+	prepareLinuxTitlebar()
 	a := fyneapp.NewWithID("io.github.robinhoo1973.causeway")
 	a.Settings().SetTheme(causewayTheme{})
 	win := a.NewWindow("Causeway — 网络通路控制台")
-	ui := &App{
-		fyneApp: a, win: win, svc: svcapp.New(),
-		navButtons: map[string]*widget.Button{},
+	backend, err := svcapp.NewBackend()
+	if err != nil {
+		return err
 	}
+	ui := &App{
+		fyneApp: a, win: win, svc: backend,
+		navButtons: map[string]*navItem{},
+	}
+	defer backend.Close()
 	ui.status = ui.svc.Status()
 	ui.current = "overview"
 	win.SetContent(ui.buildRoot())
 	win.Resize(fyne.NewSize(1440, 900))
+	win.CenterOnScreen()
+	win.Canvas().SetOnTypedKey(func(ev *fyne.KeyEvent) {
+		switch ev.Name {
+		case fyne.Key1:
+			ui.showPage("overview")
+		case fyne.Key2:
+			ui.showPage("node")
+		case fyne.Key3:
+			ui.showPage("rules")
+		case fyne.Key4:
+			ui.showPage("dns")
+		case fyne.Key5:
+			ui.showPage("bridge")
+		case fyne.Key6:
+			ui.showPage("diagnostics")
+		}
+	})
+	a.Lifecycle().SetOnStarted(func() { ui.tryCustomTitlebar() })
 	win.ShowAndRun()
 	return nil
 }
 
 func (ui *App) buildRoot() fyne.CanvasObject {
-	titlebar := ui.buildTitlebar()
+	ui.customTitle = ui.buildCustomTitlebar()
+	ui.titleHost = container.NewStack(ui.buildTitlebar())
+	titlebar := ui.titleHost
 	sidebar := ui.buildSidebar()
 	statusbar := ui.buildStatusbar()
 	ui.scroll = container.NewVScroll(ui.buildPage())
 	header := ui.buildHeader()
 	main := container.NewBorder(header, nil, nil, nil, ui.scroll)
 	body := container.NewBorder(titlebar, statusbar, sidebar, nil, main)
-	return body
+	ui.resizeOverlay = newResizeOverlay(ui)
+	ui.resizeOverlay.Hide()
+	return container.NewStack(body, ui.resizeOverlay)
 }
 
 func (ui *App) buildTitlebar() fyne.CanvasObject {
-	logo := canvas.NewText("CAUSEWAY", colorAccent)
-	logo.TextSize = 15
-	logo.TextStyle = fyne.TextStyle{Bold: true}
-	logo.FontSource = cjkFont
-	subtitle := muted("网络通路控制台 · Go / Fyne")
-	left := container.NewHBox(logo, subtitle)
-	admin := chip("管理员模式", "direct")
-	title := canvas.NewText("Causeway — 网络通路控制台", colorMuted)
-	title.TextSize = 12
-	title.FontSource = cjkFont
-	center := container.NewCenter(title)
-	bar := container.NewBorder(nil, nil, left, admin, center)
+	iconRect := canvas.NewRectangle(colorAccentDim)
+	iconRect.CornerRadius = 6
+	iconRect.StrokeColor = colorAccent
+	iconRect.StrokeWidth = 1
+	icon := container.NewGridWrap(fyne.NewSize(28, 28), container.NewStack(iconRect, container.NewPadded(widget.NewIcon(theme.ComputerIcon()))))
+	name := canvas.NewText("Causeway", colorText)
+	name.TextSize = 15
+	name.TextStyle = fyne.TextStyle{Bold: true}
+	name.FontSource = cjkFont
+	subtitle := muted("网络通路控制台")
+	headerBox := container.NewVBox(name, subtitle)
+	if versionText := ui.versionLabel(); versionText != "" {
+		headerBox.Add(muted(versionText))
+	}
+	left := container.NewHBox(icon, headerBox)
+	adminLabel := "用户模式"
+	if os.Geteuid() == 0 {
+		adminLabel = "管理员模式"
+	}
+	engine := firstNonEmpty(ui.status.Engine, "sing-box")
+	chips := container.NewHBox(
+		chip(engine, "direct"),
+		chip(ui.status.NetworkMode.Label(), "direct"),
+		chip(adminLabel, "direct"),
+	)
+	fullscreen := widget.NewButton("□", func() {
+		ui.win.SetFullScreen(!ui.win.FullScreen())
+	})
+	fullscreen.Importance = widget.LowImportance
+	closeBtn := widget.NewButton("✕", func() { ui.win.Close() })
+	closeBtn.Importance = widget.LowImportance
+	right := container.NewHBox(chips, fullscreen, closeBtn)
+	bar := container.NewBorder(nil, nil, left, right)
 	bg := canvas.NewRectangle(colorPanel2)
 	bg.StrokeColor = colorLineSoft
 	bg.StrokeWidth = 1
@@ -87,13 +146,24 @@ func (ui *App) buildTitlebar() fyne.CanvasObject {
 
 func (ui *App) buildSidebar() fyne.CanvasObject {
 	brand := canvas.NewText("Causeway", colorText)
-	brand.TextSize = 18
+	brand.TextSize = 21
 	brand.TextStyle = fyne.TextStyle{Bold: true}
 	brand.FontSource = cjkFont
-	workspace := container.NewVBox(
-		muted("本机设备"),
-		muted("localhost · "+ui.status.Platform),
+	subtitle := canvas.NewText("网络通路控制台", colorMuted)
+	subtitle.TextSize = 11
+	subtitle.FontSource = cjkFont
+	section := canvas.NewText("本机设备", colorFaint)
+	section.TextSize = 11
+	section.TextStyle = fyne.TextStyle{Bold: true}
+	section.FontSource = cjkFont
+	host := canvas.NewText("localhost · "+ui.status.Platform, colorMuted)
+	host.TextSize = 12
+	host.FontSource = cjkFont
+	header := container.NewBorder(nil, nil,
+		hSpace(18), hSpace(18),
+		container.NewVBox(brand, subtitle, vSpace(14), section, host),
 	)
+
 	items := []struct {
 		key, label string
 		icon       fyne.Resource
@@ -105,34 +175,48 @@ func (ui *App) buildSidebar() fyne.CanvasObject {
 		{"bridge", "网络桥接", theme.SettingsIcon()},
 		{"diagnostics", "诊断日志", theme.InfoIcon()},
 	}
-	nav := container.NewVBox()
-	nav.Add(container.NewGridWrap(fyne.NewSize(220, 1), widget.NewLabel("")))
+	nav := container.NewVBox(vSpace(8))
 	for _, item := range items {
 		key := item.key
-		btn := widget.NewButtonWithIcon(item.label, item.icon, func() { ui.showPage(key) })
-		btn.Importance = widget.LowImportance
-		ui.navButtons[key] = btn
-		nav.Add(container.NewGridWrap(fyne.NewSize(220, 38), btn))
+		entry := newNavItem(item.label, item.icon, func() { ui.showPage(key) })
+		entry.SetSelected(key == ui.current)
+		ui.navButtons[key] = entry
+		nav.Add(entry)
 	}
+
 	daemon := panel("", container.NewVBox(
-		container.NewHBox(statusDot(colorAccent), body("causewayd")),
+		container.NewHBox(statusDot(colorAccent), body("causeway · 本机配置")),
 		muted("local IPC · "+ui.status.ConfigPath),
 	))
-	side := container.NewVBox(
-		container.NewPadded(container.NewVBox(brand, workspace)),
-		widget.NewSeparator(),
-		container.NewPadded(nav),
+	footer := container.NewBorder(nil, vSpace(12), hSpace(18), hSpace(18), daemon)
+
+	side := container.NewBorder(
+		container.NewVBox(vSpace(14), header, vSpace(14), widget.NewSeparator()),
+		footer,
+		nil, nil,
+		nav,
 	)
-	side.Add(container.NewGridWrap(fyne.NewSize(220, 1), widget.NewLabel("")))
-	side.Add(daemon)
 	bg := canvas.NewRectangle(colorBackground)
 	bg.StrokeColor = colorLineSoft
 	bg.StrokeWidth = 1
-	return container.NewStack(bg, container.NewPadded(side))
+	return container.NewStack(bg, side)
+}
+func (ui *App) versionLabel() string {
+	if ui.status.Version == "" {
+		return ""
+	}
+	if ui.status.Build == "" {
+		return "v" + ui.status.Version
+	}
+	return fmt.Sprintf("v%s · build %s", ui.status.Version, ui.status.Build)
 }
 
 func (ui *App) buildStatusbar() fyne.CanvasObject {
-	left := muted("causewayd 已连接 · " + ui.status.Platform)
+	statusText := "本机配置已加载 · " + ui.status.Platform
+	if versionText := ui.versionLabel(); versionText != "" {
+		statusText += " · " + versionText
+	}
+	left := muted(statusText)
 	right := muted("配置 " + ui.status.ConfigPath)
 	bar := container.NewBorder(nil, nil, left, right)
 	bg := canvas.NewRectangle(colorPanel2)
@@ -141,9 +225,10 @@ func (ui *App) buildStatusbar() fyne.CanvasObject {
 
 func (ui *App) buildHeader() fyne.CanvasObject {
 	meta := pageMeta[ui.current]
-	eyebrow := canvas.NewText(strings.ToUpper(ui.current), colorFaint)
-	eyebrow.TextSize = 10
-	eyebrow.FontSource = cjkFont
+	ui.headerEyebrow = canvas.NewText(strings.ToUpper(ui.current), colorFaint)
+	ui.headerEyebrow.TextSize = 10
+	ui.headerEyebrow.FontSource = cjkFont
+	eyebrow := ui.headerEyebrow
 	ui.headerTitle = canvas.NewText(meta.title, colorText)
 	ui.headerTitle.TextSize = 24
 	ui.headerTitle.TextStyle = fyne.TextStyle{Bold: true}
@@ -157,7 +242,6 @@ func (ui *App) buildHeader() fyne.CanvasObject {
 }
 
 func (ui *App) buildPage() fyne.CanvasObject {
-	ui.status = ui.svc.Status()
 	var page fyne.CanvasObject
 	switch ui.current {
 	case "node":
@@ -173,20 +257,43 @@ func (ui *App) buildPage() fyne.CanvasObject {
 	default:
 		page = ui.pageOverview()
 	}
-	return container.NewPadded(page)
+	return pageWidthBound(container.NewPadded(page))
+}
+
+// pageWidthBound keeps a wide page from resizing the desktop window. The
+// window stays at its chosen size and the vertical scroll owns the height.
+type pageWidthBoundLayout struct{}
+
+func pageWidthBound(page fyne.CanvasObject) fyne.CanvasObject {
+	return container.New(&pageWidthBoundLayout{}, page)
+}
+
+func (pageWidthBoundLayout) MinSize(objects []fyne.CanvasObject) fyne.Size {
+	height := float32(0)
+	for _, object := range objects {
+		if min := object.MinSize(); min.Height > height {
+			height = min.Height
+		}
+	}
+	return fyne.NewSize(1, height)
+}
+
+func (pageWidthBoundLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
+	for _, object := range objects {
+		object.Resize(fyne.NewSize(size.Width, object.MinSize().Height))
+	}
 }
 
 func (ui *App) showPage(name string) {
 	ui.current = name
 	for key, btn := range ui.navButtons {
-		if key == name {
-			btn.Importance = widget.HighImportance
-		} else {
-			btn.Importance = widget.LowImportance
-		}
-		btn.Refresh()
+		btn.SetSelected(key == name)
 	}
 	meta := pageMeta[name]
+	if ui.headerEyebrow != nil {
+		ui.headerEyebrow.Text = strings.ToUpper(name)
+		ui.headerEyebrow.Refresh()
+	}
 	if ui.headerTitle != nil {
 		ui.headerTitle.Text = meta.title
 		ui.headerTitle.Refresh()
@@ -199,13 +306,25 @@ func (ui *App) showPage(name string) {
 }
 
 func (ui *App) refresh() {
-	ui.status = ui.svc.Status()
-	ui.scroll.Content = ui.buildPage()
-	ui.scroll.Refresh()
-	if ui.headerExtra != nil {
-		ui.headerExtra.Objects = nil
-		ui.headerExtra.Refresh()
+	if ui.scroll == nil || !ui.refreshing.CompareAndSwap(false, true) {
+		return
 	}
+	go func() {
+		status := ui.svc.Status()
+		fyne.Do(func() {
+			ui.refreshing.Store(false)
+			ui.status = status
+			if ui.scroll == nil {
+				return
+			}
+			ui.scroll.Content = ui.buildPage()
+			ui.scroll.Refresh()
+			if ui.headerExtra != nil {
+				ui.headerExtra.Objects = nil
+				ui.headerExtra.Refresh()
+			}
+		})
+	}()
 }
 
 func (ui *App) info(title, message string) {
@@ -240,14 +359,15 @@ func modeSelect(current core.SplitMode, onChange func(core.SplitMode)) *widget.S
 	for _, mode := range core.SplitModes {
 		labels = append(labels, mode.Label())
 	}
-	sel := widget.NewSelect(labels, func(value string) {
+	sel := widget.NewSelect(labels, nil)
+	sel.SetSelected(current.Label())
+	sel.OnChanged = func(value string) {
 		for _, mode := range core.SplitModes {
 			if mode.Label() == value {
 				onChange(mode)
 				return
 			}
 		}
-	})
-	sel.SetSelected(current.Label())
+	}
 	return sel
 }

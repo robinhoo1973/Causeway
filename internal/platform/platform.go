@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -110,12 +111,7 @@ func RunCheck(engine, configPath string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	var cmd *exec.Cmd
-	switch engine {
-	case "mihomo":
-		cmd = exec.CommandContext(ctx, engine, "-t", "-d", "/tmp/causeway-check", "-f", configPath)
-	default:
-		cmd = exec.CommandContext(ctx, engine, "check", "-c", configPath)
-	}
+	cmd = exec.CommandContext(ctx, engine, "check", "-c", configPath)
 	var buf bytes.Buffer
 	cmd.Stdout = &buf
 	cmd.Stderr = &buf
@@ -129,10 +125,21 @@ func DetectEngine(preferred string) string {
 	if preferred != "" && HasCommand(preferred) {
 		return preferred
 	}
-	for _, candidate := range []string{"mihomo", "sing-box"} {
-		if HasCommand(candidate) {
+	for _, candidate := range []string{
+		os.Getenv("CAUSEWAY_SINGBOX"),
+		"/usr/lib/causeway/bin/sing-box",
+		"/usr/bin/sing-box",
+		"/usr/local/bin/sing-box",
+	} {
+		if candidate == "" {
+			continue
+		}
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
 			return candidate
 		}
+	}
+	if HasCommand("sing-box") {
+		return "sing-box"
 	}
 	return ""
 }

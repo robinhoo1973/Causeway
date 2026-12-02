@@ -1,0 +1,87 @@
+# 测试与验证
+
+## 自动化测试
+
+```bash
+GOTOOLCHAIN=local go test ./...
+GOTOOLCHAIN=local go vet ./...
+```
+
+覆盖：
+
+- URL 解析：trojan / vless / vmess / ss / hysteria2 / tuic / socks / http；SSR 明确拒绝。
+- sing-box 配置生成与 `check`。
+- DNS：direct detour 省略、显式 dns_address 的 `hijack-dns` 路由顺序。
+- 数据源：多源合并、去重、无变化不重写、CIDR/域名解析。
+- 配置原子写入与 source 状态统计。
+
+## 端到端验证矩阵
+
+历史验证在 arm64 Linux（Fyne/X11 桌面、systemd、sing-box 1.14.6）上执行，包含：
+
+| 领域 | 内容 |
+|---|---|
+| CLI | version、status、runtime、test、network、helper、8 协议导入、错误路径、空节点拒绝 |
+| Helper API | 节点保存/测试、上游、分流、桥接、DNS、数据源保存、信任、探测、日志 |
+| GUI | 主屏居中、六页渲染、标题栏拖动/最大化/还原/关闭、askpass |
+| TUI | 7 屏渲染、真实 journalctl 日志 |
+| Web | 服务启动、`/api/status`、节点导入、节点检查、网络检测、Headless 截图 |
+| 网络 | OpenWrt Passwall 关闭后的直连基线、本地代理、TUN 直连、8 站点探测、DNS 恢复、Passwall 恢复 |
+| 数据源 | 首次有变化更新、第二次 0 变化 / 7 未变化 |
+
+## 手工验收
+
+### GUI
+
+```bash
+causeway gui
+```
+
+检查：
+
+1. 窗口在 1920×1200 主屏居中（1440×900 → X=240, Y=150）。
+2. 六页切换后窗口尺寸不变。
+3. 标题栏拖动、最大化、还原、关闭正常。
+4. 总览 8 个站点图标完成检测。
+5. 普通用户首次系统操作出现 askpass，取消不写入配置。
+
+### TUI
+
+```bash
+causeway tui
+```
+
+`1-7` 切页；诊断页显示 `causeway.service`、`causewayd.service` 的状态和真实日志。
+
+### 网络
+
+无 Passwall / 无其他透明代理环境下：
+
+```bash
+sudo causeway apply
+sudo systemctl start causeway.service
+curl -x http://127.0.0.1:2080 -o /dev/null -w '%{http_code}\n' https://www.google.com/generate_204
+curl -o /dev/null -w '%{http_code}\n' https://www.google.com/generate_204
+```
+
+两条都应返回 `204`。测试完成：
+
+```bash
+sudo systemctl stop causeway.service causewayd.service
+# 用 DNS 页/Helper 恢复系统 DNS
+sudo systemctl start passwall   # 如果之前关闭了外部代理
+```
+
+## CI
+
+`.github/workflows/ci.yml` 在 push / PR / workflow_dispatch 时执行：
+
+- `go vet ./...`
+- `go test ./...`
+- `go build -trimpath -o dist/causeway ./cmd/causeway`
+
+CI 安装 Fyne 所需的 CGO/OpenGL/X11 开发库；arm64 deb 仍建议在目标架构构建，因为需要目标架构的 sing-box 与 CGO 依赖。
+
+## 安全注意
+
+测试不要提交真实节点 URL、密码、UUID、订阅链接或包含这些信息的截图。GUI/TUI 截图中应使用示例节点或脱敏数据。

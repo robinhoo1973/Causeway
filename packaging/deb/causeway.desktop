@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Causeway
+Comment=Network path console
+Exec=causeway-gui
+Terminal=false
+Categories=Network;
+Icon=network-wired

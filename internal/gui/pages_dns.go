@@ -2,12 +2,11 @@ package gui
 
 import (
 	"fmt"
+	"strings"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/widget"
-
-	"github.com/robinhoo1973/causeway/internal/core"
 )
 
 func (ui *App) pageDNS() fyne.CanvasObject {
@@ -31,10 +30,30 @@ func (ui *App) pageDNS() fyne.CanvasObject {
 		ui.refresh()
 	})
 
+	serviceActive := false
+	for _, svc := range ui.status.Services {
+		if svc.Name == "causeway.service" && svc.OK {
+			serviceActive = true
+			break
+		}
+	}
+	dnsActive := dns.Enabled && serviceActive
+	stateColor := colorMuted
+	stateTitle := "DNS 未接管"
+	stateBody := "causeway.service 未运行或 DNS 接管已关闭；保存并应用后生效。"
+	stateChip := "未接管"
+	dotTone := "mixed"
+	if dnsActive {
+		stateColor = colorAccent
+		stateTitle = "DNS 接管中"
+		stateBody = "系统 DNS 已指向 TUN；硬编码 53 与 DoT 由 TUN/防火墙拦截。公司内网域名仍走原 DNS。"
+		stateChip = "TUN · hijack"
+		dotTone = "direct"
+	}
 	statusTab := container.NewVBox(
 		panel("接管状态", container.NewVBox(
-			container.NewHBox(statusDot(colorAccent), heading("DNS 接管中"), chip("TUN · hijack", "direct")),
-			body("系统 DNS 已指向 TUN；硬编码 53 与 DoT 由 TUN/防火墙拦截。公司内网域名仍走原 DNS。"),
+			container.NewHBox(statusDot(stateColor), heading(stateTitle), chip(stateChip, dotTone)),
+			body(stateBody),
 			kv("TUN", dns.TUNAddress, "DNS 地址", dns.DNSAddress,
 				"严格路由", map[bool]string{true: "开启", false: "关闭"}[dns.StrictRoute],
 				"失败关闭", map[bool]string{true: "开启", false: "关闭"}[dns.FailClosed]),
@@ -95,14 +114,32 @@ func (ui *App) pageDNS() fyne.CanvasObject {
 			ipv6, fakeIP, cache, failClosed, blockDoT, blockDoH, portal, strict,
 		)),
 		panel("泄漏测试", container.NewVBox(
-			container.NewHBox(statusDot(colorAccent), body("PASS · 未发现 DNS 泄漏")),
-			body("系统 DNS 指向 TUN；未检测到非引擎 53/853 出口；浏览器 DoH 需关闭。"),
+			container.NewHBox(statusDot(colorMuted), body("尚未测试")),
+			body("点击重新测试；检查 TUN、53/853 出口与系统 DNS。"),
 			container.NewHBox(
 				button("重新测试", widget.MediumImportance, func() {
-					ui.info("泄漏测试", "检查系统 DNS、53/853 出口与 DoH 状态。")
+					result, err := ui.svc.DNSLeakTest()
+					if err != nil {
+						ui.err("泄漏测试失败", err)
+						return
+					}
+					var b strings.Builder
+					for _, check := range result.Checks {
+						status := "FAIL"
+						if check.OK {
+							status = "PASS"
+						}
+						fmt.Fprintf(&b, "%-4s %-18s %s\n", status, check.Name, check.Detail)
+					}
+					ui.showOutput("DNS 泄漏测试", b.String())
 				}),
 				button("恢复系统 DNS", widget.DangerImportance, func() {
-					ui.info("恢复系统 DNS", "平台适配层将恢复保存的原 DNS 并刷新缓存。")
+					message, err := ui.svc.RestoreDNS()
+					if err != nil {
+						ui.err("恢复失败", err)
+						return
+					}
+					ui.info("已恢复", message)
 				}),
 			),
 		)),
@@ -154,9 +191,3 @@ func checkbox(label string, checked bool) *widget.Check {
 	c.SetChecked(checked)
 	return c
 }
-
-func (ui *App) pageDNSUnused() fyne.CanvasObject {
-	return container.NewVBox(kv("DNS", "未启用"))
-}
-
-var _ = core.DNSConfig{}

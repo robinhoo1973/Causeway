@@ -93,7 +93,7 @@ func (ui *App) pageBridge() fyne.CanvasObject {
 		policy := bridge.Policies[mode]
 		modeCards.Add(panel("", container.NewVBox(
 			subheading(mode.Label()),
-			body(modeDescription(mode, policy)),
+			wrappedBody(modeDescription(mode, policy)),
 			modeButtons[mode],
 		)))
 	}
@@ -116,7 +116,12 @@ func (ui *App) pageBridge() fyne.CanvasObject {
 		),
 		container.NewHBox(
 			button("测试代理", widget.MediumImportance, func() {
-				ui.info("代理测试", "HTTP CONNECT 探测将在平台适配层执行。")
+				result, err := ui.svc.ProbeUpstream()
+				if err != nil {
+					ui.err("代理测试失败", err)
+					return
+				}
+				ui.info("代理测试", fmt.Sprintf("ok=%v · %d ms\n%s", result.OK, result.LatencyMS, result.Detail))
 			}),
 			button("保存出口", widget.HighImportance, func() {
 				portValue, _ := strconv.Atoi(strings.TrimSpace(port.Text))
@@ -165,7 +170,18 @@ func (ui *App) pageBridge() fyne.CanvasObject {
 	return container.NewVBox(
 		panel("网络模式", container.NewVBox(
 			modeCards,
-			muted("点击模式按钮编辑该模式策略；当前网络由指纹分类决定。"),
+			container.NewHBox(
+				button("重新探测", widget.MediumImportance, func() {
+					state, err := ui.svc.ReconcileNetwork()
+					if err != nil {
+						ui.err("探测失败", err)
+						return
+					}
+					ui.info("网络探测", state.Mode.Label()+"\n"+state.Detail)
+					ui.refresh()
+				}),
+				muted("点击模式按钮编辑该模式策略；当前网络由指纹分类决定。"),
+			),
 		)),
 		policyBox,
 		upstreamPanel,
@@ -266,5 +282,3 @@ func splitComma(value string) []string {
 	}
 	return out
 }
-
-var _ = fmt.Sprintf

@@ -11,6 +11,7 @@ import (
 func (ui *App) pageDiagnostics() fyne.CanvasObject {
 	status := ui.status
 	rows := [][]string{
+		{"版本", firstNonEmpty(status.Version, "unknown"), "build " + firstNonEmpty(status.Build, "dev")},
 		{"引擎", firstNonEmpty(status.Engine, "未检测"), firstNonEmpty(status.EngineVersion, "—")},
 		{"配置", status.ConfigPath, ""},
 		{"运行配置", status.RuntimePath, ""},
@@ -24,13 +25,28 @@ func (ui *App) pageDiagnostics() fyne.CanvasObject {
 		rows = append(rows, []string{service.Name, state, service.Enabled})
 	}
 	servicesPanel := panel("系统服务", dataTable([]string{"对象", "状态", "开机启动"}, rows))
+	logText := widget.NewLabel("正在读取 causeway.service 日志…")
+	logText.Wrapping = fyne.TextWrapWord
+	logText.Importance = widget.LowImportance
+	logScroll := container.NewVScroll(logText)
+	logScroll.SetMinSize(fyne.NewSize(720, 220))
 	logPanel := panel("运行日志", container.NewVBox(
-		muted("journalctl -u causeway.service -f"),
-		mono("10:41:26  node.test            PASS  87ms", 12),
-		mono("10:38:12  bridge.switch        office", 12),
-		mono("10:32:44  rules.apply          144 entries", 12),
-		mono("09:15:03  recover              clean", 12),
+		muted("journalctl -u causeway.service -n 80 --no-pager"),
+		logScroll,
 	))
+	go func() {
+		text, err := ui.svc.Logs(80)
+		if err != nil {
+			text = "无法读取日志：" + err.Error()
+		}
+		if text == "" {
+			text = "暂无 causeway.service 日志。"
+		}
+		fyne.Do(func() {
+			logText.SetText(text)
+			logScroll.ScrollToBottom()
+		})
+	}()
 	actions := container.NewHBox(
 		button("重启服务", widget.MediumImportance, func() {
 			if err := ui.svc.RestartService("causeway.service"); err != nil {

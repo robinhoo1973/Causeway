@@ -131,30 +131,59 @@ type TLS struct {
 	ServerName  string   `json:"server_name,omitempty"`
 	ALPN        []string `json:"alpn,omitempty"`
 	Fingerprint string   `json:"fingerprint,omitempty"`
+	Insecure    bool     `json:"insecure,omitempty"`
+	Reality     bool     `json:"reality,omitempty"`
+	PublicKey   string   `json:"public_key,omitempty"`
+	ShortID     string   `json:"short_id,omitempty"`
 }
 
 type Node struct {
-	Name      string    `json:"name,omitempty"`
-	Server    string    `json:"server"`
-	Port      int       `json:"port"`
-	Password  string    `json:"password"`
-	Transport Transport `json:"transport,omitempty"`
-	TLS       TLS       `json:"tls,omitempty"`
+	Protocol     string    `json:"protocol,omitempty"`
+	Name         string    `json:"name,omitempty"`
+	Server       string    `json:"server"`
+	Port         int       `json:"port"`
+	Password     string    `json:"password,omitempty"`
+	UUID         string    `json:"uuid,omitempty"`
+	Method       string    `json:"method,omitempty"`
+	Flow         string    `json:"flow,omitempty"`
+	Security     string    `json:"security,omitempty"`
+	AlterID      int       `json:"alter_id,omitempty"`
+	Plugin       string    `json:"plugin,omitempty"`
+	PluginOpts   string    `json:"plugin_opts,omitempty"`
+	Obfs         string    `json:"obfs,omitempty"`
+	ObfsPassword string    `json:"obfs_password,omitempty"`
+	Congestion   string    `json:"congestion,omitempty"`
+	Username     string    `json:"username,omitempty"`
+	Transport    Transport `json:"transport,omitempty"`
+	TLS          TLS       `json:"tls,omitempty"`
 }
 
 type NodeView struct {
+	Protocol  string    `json:"protocol,omitempty"`
 	Name      string    `json:"name,omitempty"`
 	Server    string    `json:"server"`
 	Port      int       `json:"port"`
 	Transport Transport `json:"transport,omitempty"`
 	TLS       TLS       `json:"tls,omitempty"`
+	Method    string    `json:"method,omitempty"`
+	Flow      string    `json:"flow,omitempty"`
+	UUID      string    `json:"uuid,omitempty"`
 	Password  string    `json:"password"`
 }
 
 func (n Node) View() NodeView {
+	protocol := n.Protocol
+	if protocol == "" {
+		protocol = "trojan"
+	}
+	uuid := ""
+	if n.UUID != "" {
+		uuid = "***"
+	}
 	return NodeView{
-		Name: n.Name, Server: n.Server, Port: n.Port,
-		Transport: n.Transport, TLS: n.TLS, Password: "***",
+		Protocol: protocol, Name: n.Name, Server: n.Server, Port: n.Port,
+		Transport: n.Transport, TLS: n.TLS, Method: n.Method, Flow: n.Flow,
+		UUID: uuid, Password: "***",
 	}
 }
 
@@ -353,6 +382,9 @@ func DefaultConfig() Config {
 func (c *Config) Normalize() {
 	if c.Version == 0 {
 		c.Version = Version
+	}
+	if c.Node.Protocol == "" && c.Node.Server != "" {
+		c.Node.Protocol = "trojan"
 	}
 	if c.Upstream.Mode == "" {
 		c.Upstream = DefaultUpstream()

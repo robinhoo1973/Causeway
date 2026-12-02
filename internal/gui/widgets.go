@@ -32,6 +32,18 @@ func muted(text string) *widget.Label {
 	return label
 }
 
+func wrappedMuted(text string) *widget.Label {
+	label := muted(text)
+	label.Wrapping = fyne.TextWrapWord
+	return label
+}
+
+func wrappedBody(text string) *widget.Label {
+	label := body(text)
+	label.Wrapping = fyne.TextWrapWord
+	return label
+}
+
 func mono(text string, size float32) *canvas.Text {
 	t := canvas.NewText(text, colorText)
 	t.TextSize = size

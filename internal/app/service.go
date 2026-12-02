@@ -1,10 +1,13 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -12,6 +15,7 @@ import (
 	"github.com/robinhoo1973/causeway/internal/config"
 	"github.com/robinhoo1973/causeway/internal/core"
 	"github.com/robinhoo1973/causeway/internal/platform"
+	appversion "github.com/robinhoo1973/causeway/internal/version"
 )
 
 type Service struct {
@@ -22,6 +26,8 @@ type Service struct {
 }
 
 type ServiceStatus struct {
+	Version        string                  `json:"version"`
+	Build          string                  `json:"build"`
 	Platform       string                  `json:"platform"`
 	Engine         string                  `json:"engine"`
 	EngineVersion  string                  `json:"engine_version"`
@@ -90,6 +96,7 @@ func (s *Service) Status() ServiceStatus {
 		platform.SystemctlShow("causewayd.service"),
 	}
 	return ServiceStatus{
+		Version: appversion.Version, Build: appversion.BuildNumber(),
 		Platform: platform.Label(), Engine: engine, EngineVersion: version,
 		Node: cfg.Node.View(), NodeConfigured: cfg.Node.Server != "",
 		Upstream: cfg.Upstream, Split: cfg.Split, Bridge: cfg.Bridge,
@@ -119,7 +126,7 @@ func (s *Service) Save() error {
 }
 
 func (s *Service) ImportNode(raw string) (core.NodeView, error) {
-	result, err := core.ParseTrojanURL(raw)
+	result, err := core.ParseNodeURL(raw)
 	if err != nil {
 		return core.NodeView{}, err
 	}
@@ -135,14 +142,26 @@ func (s *Service) ImportNode(raw string) (core.NodeView, error) {
 func (s *Service) SaveNode(node core.Node) (core.NodeView, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if node.Protocol == "" {
+		node.Protocol = s.cfg.Node.Protocol
+	}
+	if node.Protocol == "" {
+		node.Protocol = "trojan"
+	}
 	if node.Password == "" || node.Password == "***" {
 		node.Password = s.cfg.Node.Password
+	}
+	if node.UUID == "" || node.UUID == "***" {
+		node.UUID = s.cfg.Node.UUID
+	}
+	if node.Method == "" {
+		node.Method = s.cfg.Node.Method
 	}
 	if node.Port < 1 || node.Port > 65535 {
 		return core.NodeView{}, fmt.Errorf("端口必须在 1-65535 之间")
 	}
-	if node.Server == "" || node.Password == "" {
-		return core.NodeView{}, fmt.Errorf("服务器和密码不能为空")
+	if node.Server == "" || (node.Password == "" && node.UUID == "") {
+		return core.NodeView{}, fmt.Errorf("服务器和凭据不能为空")
 	}
 	s.cfg.Node = node
 	if err := s.Store.Save(s.cfg); err != nil {
@@ -244,13 +263,25 @@ func (s *Service) BuildRuntime() (string, []byte, error) {
 }
 
 func (s *Service) TestNode() (CheckResult, error) {
-	path, _, err := s.BuildRuntime()
+	cfg := s.Config()
+	data, err := core.MarshalRuntimeConfig(cfg, core.RuntimeOptions{
+		StateDir: s.Store.Paths.StateDir, NetworkMode: s.NetworkMode(),
+	})
 	if err != nil {
+		return CheckResult{}, err
+	}
+	dir, err := os.MkdirTemp("", "causeway-test-")
+	if err != nil {
+		return CheckResult{}, err
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "config.json")
+	if err := config.AtomicWrite(path, append(data, '\n'), 0o600); err != nil {
 		return CheckResult{}, err
 	}
 	engine := platform.DetectEngine("")
 	if engine == "" {
-		return CheckResult{OK: false, Engine: "", Output: "未安装 mihomo 或 sing-box", ConfigPath: path}, nil
+		return CheckResult{OK: false, Engine: "", Output: "未安装 sing-box", ConfigPath: path}, nil
 	}
 	output, err := platform.RunCheck(engine, path)
 	result := CheckResult{OK: err == nil, Engine: engine, Output: output, ConfigPath: path}
@@ -268,6 +299,9 @@ type ApplyResult struct {
 }
 
 func (s *Service) Apply() (ApplyResult, error) {
+	if s.Config().DNS.Enabled {
+		_, _ = s.BackupDNS()
+	}
 	backup, err := s.Store.Backup("apply")
 	if err != nil {
 		return ApplyResult{}, err
@@ -302,12 +336,29 @@ func (s *Service) RestartService(name string) error {
 	return platform.Systemctl("restart", name)
 }
 
+func (s *Service) Logs(lines int) (string, error) {
+	if lines <= 0 {
+		lines = 80
+	}
+	if _, err := exec.LookPath("journalctl"); err != nil {
+		return "", fmt.Errorf("当前平台没有 journalctl")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "journalctl", "-u", "causeway.service", "-n", strconv.Itoa(lines), "--no-pager")
+	out, err := cmd.CombinedOutput()
+	if err != nil && len(out) == 0 {
+		return "", err
+	}
+	return string(out), nil
+}
+
 func (s *Service) StopService() error {
 	return platform.Systemctl("stop", "causeway.service")
 }
 
 func (s *Service) RefreshSources() (string, error) {
-	// Downloader implementation lands with the source manager; keep the
-	// operation explicit instead of silently pretending success.
-	return "", fmt.Errorf("数据源下载器尚未接入")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	return s.UpdateSources(ctx)
 }

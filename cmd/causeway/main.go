@@ -1,24 +1,37 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
 
 	"github.com/robinhoo1973/causeway/internal/app"
+	"github.com/robinhoo1973/causeway/internal/askpass"
 	"github.com/robinhoo1973/causeway/internal/gui"
 	"github.com/robinhoo1973/causeway/internal/tui"
+	"github.com/robinhoo1973/causeway/internal/version"
+	"github.com/robinhoo1973/causeway/internal/webui"
 )
 
-const version = "0.1.0"
-
 func main() {
+	if strings.HasSuffix(os.Args[0], "causeway-askpass") {
+		runAskpass()
+		return
+	}
 	if len(os.Args) < 2 {
 		usage()
 		return
 	}
+	command := os.Args[1]
+	requireRoot(command)
 	svc := app.New()
-	switch os.Args[1] {
+	switch command {
 	case "gui":
 		if err := gui.Run(); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -26,6 +39,15 @@ func main() {
 		}
 	case "tui":
 		if err := tui.Run(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	case "web":
+		addr := "127.0.0.1:8787"
+		if len(os.Args) > 2 {
+			addr = os.Args[2]
+		}
+		if err := webui.Run(addr); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -43,6 +65,13 @@ func main() {
 		if !result.OK {
 			os.Exit(1)
 		}
+	case "runtime":
+		path, _, err := svc.BuildRuntime()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println(path)
 	case "apply":
 		result, err := svc.Apply()
 		if err != nil {
@@ -50,6 +79,13 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Println(result.Message)
+	case "migrate":
+		message, err := svc.MigrateLegacy()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println(message)
 	case "import":
 		if len(os.Args) < 3 {
 			fmt.Fprintln(os.Stderr, "usage: causeway import 'trojan://...'")
@@ -61,8 +97,33 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Printf("imported: %s %s:%d\n", view.Name, view.Server, view.Port)
+	case "sources":
+		message, err := svc.RefreshSources()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println(message)
+	case "network":
+		state, err := svc.ReconcileNetwork()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("%s · %s · %s\n", state.Mode.Label(), state.Fingerprint, state.Detail)
+	case "helper":
+		if os.Geteuid() != 0 {
+			fmt.Fprintln(os.Stderr, "helper requires root")
+			os.Exit(2)
+		}
+		if err := app.ServeHelper(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	case "daemon":
+		runDaemon(svc)
 	case "version", "--version", "-v":
-		fmt.Println("causeway", version)
+		fmt.Println("causeway", version.Version, "build", version.BuildNumber())
 	default:
 		usage()
 	}
@@ -79,4 +140,55 @@ usage:
   causeway apply
   causeway import 'trojan://...'
   causeway version`)
+}
+
+func runDaemon(svc *app.Service) {
+	write := func() {
+		path, _, err := svc.BuildRuntime()
+		if err != nil {
+			log.Printf("runtime build failed: %v", err)
+			return
+		}
+		log.Printf("runtime written: %s", path)
+	}
+	write()
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
+	ticker := time.NewTicker(90 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			log.Print("causeway daemon stopped")
+			return
+		case <-ticker.C:
+			if _, err := svc.ReconcileNetwork(); err != nil {
+				log.Printf("network reconcile failed: %v", err)
+			}
+			write()
+		}
+	}
+}
+
+func requireRoot(command string) {
+	if os.Geteuid() == 0 || os.Getenv("CAUSEWAY_CONFIG_DIR") != "" {
+		return
+	}
+	switch command {
+	case "import", "apply", "sources", "network", "migrate", "daemon", "test":
+		fmt.Fprintln(os.Stderr, "需要 root 权限：sudo causeway "+command)
+		if command == "gui" {
+			fmt.Fprintln(os.Stderr, "GUI 保留显示环境：sudo -E causeway gui")
+		}
+		os.Exit(2)
+	}
+}
+
+func runAskpass() {
+	password, err := askpass.Run()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	fmt.Println(password)
 }
