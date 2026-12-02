@@ -1,0 +1,26 @@
+[Unit]
+Description=Causeway data plane (sing-box)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+RuntimeDirectory=causeway
+RuntimeDirectoryMode=0750
+StateDirectory=causeway
+StateDirectoryMode=0750
+ConfigurationDirectory=causeway
+ConfigurationDirectoryMode=0700
+ExecStartPre=/usr/bin/causeway runtime
+ExecStart=/usr/lib/causeway/bin/sing-box -D /var/lib/causeway -c /run/causeway/config.json run
+Restart=on-failure
+RestartSec=5s
+LimitNOFILE=65535
+DeviceAllow=/dev/net/tun rw
+PrivateDevices=no
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

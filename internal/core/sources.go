@@ -46,8 +46,8 @@ var defaultSources = []Source{
 	{Category: SourceChnroute6, Name: "Clang.CN IPv6", URL: "https://ispip.clang.cn/all_cn_ipv6.txt", Enabled: true, Format: "IPv6"},
 	{Category: SourceChnlist, Name: "felixonmars/domains.china", URL: "https://cdn.jsdelivr.net/gh/felixonmars/dnsmasq-china-list/accelerated-domains.china.conf", Enabled: true, Format: "域名"},
 	{Category: SourceGfwlist, Name: "Loyalsoldier/gfw", URL: "https://cdn.jsdelivr.net/gh/Loyalsoldier/v2ray-rules-dat@release/gfw.txt", Enabled: true, Format: "域名"},
-	{Category: SourceGeoIP, Name: "Loyalsoldier/geoip", URL: "https://github.com/Loyalsoldier/geoip/releases/latest/download/geoip.dat", Enabled: true, Format: "GeoIP"},
-	{Category: SourceGeoSite, Name: "Loyalsoldier/geosite", URL: "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat", Enabled: true, Format: "GeoSite"},
+	{Category: SourceGeoIP, Name: "SagerNet/sing-geoip", URL: "https://github.com/SagerNet/sing-geoip/releases/latest/download/geoip.db", Enabled: true, Format: "GeoIP"},
+	{Category: SourceGeoSite, Name: "SagerNet/sing-geosite", URL: "https://github.com/SagerNet/sing-geosite/releases/latest/download/geosite.db", Enabled: true, Format: "GeoSite"},
 	{Category: SourceAdlist, Name: "anti-AD/domains", URL: "https://anti-ad.net/domains.txt", Enabled: true, Format: "域名"},
 }
 
@@ -75,7 +75,8 @@ func (s SourceConfig) ByCategory(category SourceCategory) []Source {
 func (s SourceConfig) Enabled(category SourceCategory) []Source {
 	var out []Source
 	for _, source := range s.Sources {
-		if source.Category == category && source.Enabled && source.Status == "ready" {
+		if source.Category == category && source.Enabled &&
+			(source.Status == "ready" || source.Status == "unchanged") {
 			out = append(out, source)
 		}
 	}
@@ -85,11 +86,28 @@ func (s SourceConfig) Enabled(category SourceCategory) []Source {
 func (s SourceConfig) Ready() int {
 	n := 0
 	for _, source := range s.Sources {
-		if source.Status == "ready" {
+		if source.Status == "ready" || source.Status == "unchanged" {
 			n++
 		}
 	}
 	return n
+}
+
+func SourceStatusLabel(status string) string {
+	switch status {
+	case "ready":
+		return "ready"
+	case "unchanged":
+		return "未变化"
+	case "standby":
+		return "备用"
+	case "failed":
+		return "失败"
+	case "", "pending":
+		return "未下载"
+	default:
+		return status
+	}
 }
 
 func (s SourceConfig) Total() int { return len(s.Sources) }

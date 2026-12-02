@@ -46,16 +46,28 @@ func (ui *App) pageRules() fyne.CanvasObject {
 		container.NewTabItem("测试与编译", testTab),
 	)
 	tabs.SetTabLocation(container.TabLocationTop)
+	modeCards := container.NewGridWithColumns(5)
+	for _, mode := range core.SplitModes {
+		mode := mode
+		btn := button(mode.Label(), widget.MediumImportance, func() {
+			split.Mode = mode
+			if err := ui.svc.SaveSplit(split); err != nil {
+				ui.err("保存模式失败", err)
+				return
+			}
+			ui.refresh()
+		})
+		if mode == split.Mode {
+			btn.Importance = widget.HighImportance
+		}
+		modeCards.Add(panel("", container.NewVBox(
+			btn,
+			wrappedMuted(modeCardDescription(mode)),
+		)))
+	}
 	return container.NewVBox(
 		panel("分流模式", container.NewVBox(
-			modeSelect(split.Mode, func(mode core.SplitMode) {
-				split.Mode = mode
-				if err := ui.svc.SaveSplit(split); err != nil {
-					ui.err("保存模式失败", err)
-					return
-				}
-				ui.refresh()
-			}),
+			modeCards,
 			muted("五个模式固定；切换后仅改变查看与编译结果，保存并应用后才重载数据面。"),
 		)),
 		applyBar,
@@ -154,6 +166,85 @@ func (ui *App) rulesPolicyTab(policy core.UserPolicy) fyne.CanvasObject {
 }
 
 func (ui *App) rulesSourcesTab(sources core.SourceConfig) fyne.CanvasObject {
+	rowsFor := func(cfg core.SourceConfig) [][]string {
+		rows := [][]string{}
+		for _, source := range cfg.Sources {
+			rows = append(rows, []string{
+				source.Category.Label(), source.Name, source.Format,
+				strconv.FormatInt(source.Count, 10), humanBytes(source.Size),
+				core.SourceStatusLabel(source.Status),
+			})
+		}
+		if len(rows) == 0 {
+			rows = [][]string{{"提示", "没有数据源", "", "", "", ""}}
+		}
+		return rows
+	}
+	statusHost := container.NewStack(dataTable([]string{"类别", "数据源", "格式", "条目", "大小", "状态"}, rowsFor(sources)))
+	ready := muted(strconv.Itoa(sources.Ready()) + "/" + strconv.Itoa(sources.Total()) + " 就绪")
+	progress := widget.NewProgressBarInfinite()
+	progress.Hide()
+	progressBox := container.NewGridWrap(fyne.NewSize(160, 18), progress)
+	progressBox.Hide()
+	updateStatus := muted("同类多个 URL 会合并去重；内容未变化时不重写规则。GeoIP/GeoSite 转换可能较慢。")
+	updateStatus.Wrapping = fyne.TextWrapWord
+	update := button("更新全部", widget.HighImportance, nil)
+	updating := false
+	update.OnTapped = func() {
+		if updating {
+			return
+		}
+		updating = true
+		update.Disable()
+		update.SetText("更新中…")
+		progressBox.Show()
+		progress.Show()
+		updateStatus.SetText("正在下载并编译数据源，请勿关闭窗口…")
+		go func() {
+			message, err := ui.svc.RefreshSources()
+			next := ui.svc.Status()
+			fyne.Do(func() {
+				updating = false
+				update.Enable()
+				update.SetText("更新全部")
+				progress.Hide()
+				progressBox.Hide()
+				ui.status = next
+				statusHost.Objects = []fyne.CanvasObject{
+					dataTable([]string{"类别", "数据源", "格式", "条目", "大小", "状态"}, rowsFor(next.Sources)),
+				}
+				statusHost.Refresh()
+				ready.SetText(strconv.Itoa(next.Sources.Ready()) + "/" + strconv.Itoa(next.Sources.Total()) + " 就绪")
+				updateStatus.SetText(message)
+				if err != nil {
+					ui.err("更新完成但有失败", err)
+				}
+			})
+		}()
+	}
+	updateTime := entry(firstNonEmpty(sources.UpdateTime, "04:00"))
+	autoUpdate := checkbox("自动更新（每周一至周日）", sources.Auto)
+	statusPanel := panel("下载状态", container.NewVBox(
+		container.NewHBox(update, progressBox, ready),
+		updateStatus,
+		statusHost,
+		widget.NewSeparator(),
+		container.NewGridWithColumns(2,
+			field("更新时间", updateTime),
+			autoUpdate,
+		),
+		button("保存更新计划", widget.MediumImportance, func() {
+			sources.UpdateTime = strings.TrimSpace(updateTime.Text)
+			sources.Auto = autoUpdate.Checked
+			if err := ui.svc.SaveSources(sources); err != nil {
+				ui.err("保存失败", err)
+				return
+			}
+			ui.info("已保存", "数据源更新计划已写入。")
+			ui.refresh()
+		}),
+	))
+
 	rows := container.NewVBox()
 	type sourceEditor struct {
 		source *core.Source
@@ -167,11 +258,8 @@ func (ui *App) rulesSourcesTab(sources core.SourceConfig) fyne.CanvasObject {
 		urlEntry.SetText(source.URL)
 		check := widget.NewCheck(source.Category.Label(), nil)
 		check.SetChecked(source.Enabled)
-		status := source.Status
-		if status == "" {
-			status = "未下载"
-		}
-		row := container.NewBorder(nil, nil, check, chip(status, sourceTone(status)), urlEntry)
+		row := container.NewBorder(nil, nil, check,
+			chip(core.SourceStatusLabel(source.Status), sourceTone(source.Status)), urlEntry)
 		rows.Add(panel(source.Name, container.NewVBox(row, muted(source.Format))))
 		editors = append(editors, sourceEditor{source: source, url: urlEntry, on: check})
 	}
@@ -184,13 +272,8 @@ func (ui *App) rulesSourcesTab(sources core.SourceConfig) fyne.CanvasObject {
 			ui.err("保存数据源失败", err)
 			return
 		}
-		ui.info("已保存", "数据源配置已保存；下载器接入后执行更新。")
+		ui.info("已保存", "数据源配置已保存。")
 		ui.refresh()
-	})
-	update := button("更新数据源", widget.MediumImportance, func() {
-		if _, err := ui.svc.RefreshSources(); err != nil {
-			ui.err("更新失败", err)
-		}
 	})
 	addURL := widget.NewEntry()
 	addURL.SetPlaceHolder("https://example.com/rules.txt")
@@ -222,18 +305,35 @@ func (ui *App) rulesSourcesTab(sources core.SourceConfig) fyne.CanvasObject {
 		}
 		ui.refresh()
 	})
-	return container.NewVBox(
-		panel("下载状态", container.NewVBox(
-			container.NewHBox(update, muted(strconv.Itoa(sources.Ready())+"/"+strconv.Itoa(sources.Total())+" 就绪")),
-			rows,
-			save,
-		)),
-		panel("添加自定义源", container.NewVBox(
-			field("类别", category),
-			field("URL", addURL),
-			add,
-		)),
+	configPanel := panel("源配置", container.NewVBox(
+		rows,
+		save,
+		widget.NewSeparator(),
+		field("类别", category),
+		field("自定义 URL", addURL),
+		add,
+	))
+	tabs := container.NewAppTabs(
+		container.NewTabItem("下载状态", statusPanel),
+		container.NewTabItem("源配置", configPanel),
 	)
+	return tabs
+}
+
+func humanBytes(value int64) string {
+	if value <= 0 {
+		return "—"
+	}
+	const unit = 1024
+	if value < unit {
+		return fmt.Sprintf("%d B", value)
+	}
+	div, exp := int64(unit), 0
+	for n := value / unit; n >= unit; n /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %ciB", float64(value)/float64(div), "KMGTPE"[exp])
 }
 
 func (ui *App) rulesTestTab() fyne.CanvasObject {
@@ -265,7 +365,7 @@ func (ui *App) rulesTestTab() fyne.CanvasObject {
 
 func sourceTone(status string) string {
 	switch status {
-	case "ready":
+	case "ready", "unchanged":
 		return "direct"
 	case "failed":
 		return "block"
@@ -286,4 +386,19 @@ func splitLines(value string) []string {
 		out = append(out, line)
 	}
 	return out
+}
+
+func modeCardDescription(mode core.SplitMode) string {
+	switch mode {
+	case core.ModeSmart:
+		return "GFW 与 gfwlist 走代理，其余直连"
+	case core.ModeOverseas:
+		return "中国域名/IP 直连，其余代理"
+	case core.ModeTravel:
+		return "中国域名/IP 代理，其余直连"
+	case core.ModeGlobal:
+		return "系统规则之外全部代理"
+	default:
+		return "系统规则之外全部直连"
+	}
 }

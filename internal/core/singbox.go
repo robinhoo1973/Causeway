@@ -37,7 +37,7 @@ func BuildRuntimeConfig(cfg *Config, opts RuntimeOptions) (map[string]any, error
 	}
 	ruleSets := localRuleSets(cfg, opts.StateDir)
 	routeRules := buildRouteRules(cfg, policy, ruleSets, trojanTag)
-	dns := buildDNS(cfg, policy, ruleSets)
+	dns := buildDNS(cfg, policy, ruleSets, trojanTag)
 	inbounds := buildInbounds(cfg)
 	config := map[string]any{
 		"log":       map[string]any{"level": "warn", "timestamp": true},
@@ -118,36 +118,138 @@ func buildOutbounds(cfg *Config, policy BridgePolicy, stateDir string) ([]any, s
 		outbounds = append(outbounds, upstream)
 	}
 	trojanTag := "trojan-server"
-	trojan := map[string]any{
-		"type": "trojan", "tag": trojanTag,
-		"server": cfg.Node.Server, "server_port": cfg.Node.Port,
-		"password": cfg.Node.Password,
-		"network":  "tcp",
-		"tls":      buildTLS(cfg.Node),
+	proxy, err := buildProxyOutbound(cfg.Node, trojanTag, proxyTag, useProxy, cfg.DNS.Enabled)
+	if err != nil {
+		return nil, "", "", err
 	}
-	if cfg.DNS.Enabled {
-		trojan["domain_resolver"] = "bootstrap"
-	}
-	if useProxy {
-		trojan["detour"] = proxyTag
-	}
-	if transport := buildTransport(cfg.Node); transport != nil {
-		trojan["transport"] = transport
-	}
-	outbounds = append(outbounds, trojan)
+	outbounds = append(outbounds, proxy)
 	return outbounds, proxyTag, trojanTag, nil
 }
 
+func buildProxyOutbound(node Node, tag, proxyTag string, useProxy, dnsEnabled bool) (map[string]any, error) {
+	protocol := strings.ToLower(node.Protocol)
+	if protocol == "" {
+		protocol = "trojan"
+	}
+	out := map[string]any{
+		"tag": tag, "server": node.Server, "server_port": node.Port,
+	}
+	switch protocol {
+	case "trojan":
+		out["type"] = "trojan"
+		out["password"] = node.Password
+		out["network"] = "tcp"
+		out["tls"] = buildTLS(node)
+	case "vless":
+		if node.UUID == "" {
+			return nil, fmt.Errorf("VLESS 缺少 UUID")
+		}
+		out["type"] = "vless"
+		out["uuid"] = node.UUID
+		if node.Flow != "" {
+			out["flow"] = node.Flow
+		}
+		if tls := buildTLS(node); tls != nil {
+			out["tls"] = tls
+		}
+		if transport := buildTransport(node); transport != nil {
+			out["transport"] = transport
+		}
+	case "vmess":
+		if node.UUID == "" {
+			return nil, fmt.Errorf("VMess 缺少 UUID")
+		}
+		out["type"] = "vmess"
+		out["uuid"] = node.UUID
+		out["security"] = firstNonEmpty(node.Security, "auto")
+		if node.AlterID != 0 {
+			out["alter_id"] = node.AlterID
+		}
+		if tls := buildTLS(node); tls != nil {
+			out["tls"] = tls
+		}
+		if transport := buildTransport(node); transport != nil {
+			out["transport"] = transport
+		}
+	case "shadowsocks":
+		out["type"] = "shadowsocks"
+		out["method"] = node.Method
+		out["password"] = node.Password
+		if node.Plugin != "" {
+			out["plugin"] = node.Plugin
+			out["plugin_opts"] = node.PluginOpts
+		}
+	case "hysteria2":
+		out["type"] = "hysteria2"
+		out["password"] = node.Password
+		out["tls"] = buildTLS(node)
+		if node.Obfs != "" {
+			out["obfs"] = map[string]any{"type": node.Obfs, "password": node.ObfsPassword}
+		}
+	case "tuic":
+		out["type"] = "tuic"
+		out["uuid"] = node.UUID
+		out["password"] = node.Password
+		out["congestion_control"] = firstNonEmpty(node.Congestion, "bbr")
+		out["tls"] = buildTLS(node)
+	case "socks":
+		out["type"] = "socks"
+		out["version"] = "5"
+		if node.Username != "" {
+			out["username"] = node.Username
+		}
+		if node.Password != "" {
+			out["password"] = node.Password
+		}
+	case "http":
+		out["type"] = "http"
+		if node.Username != "" {
+			out["username"] = node.Username
+		}
+		if node.Password != "" {
+			out["password"] = node.Password
+		}
+	default:
+		return nil, fmt.Errorf("sing-box 不支持协议: %s", protocol)
+	}
+	if dnsEnabled {
+		out["domain_resolver"] = "bootstrap"
+	}
+	if useProxy {
+		out["detour"] = proxyTag
+	}
+	return out, nil
+}
+
 func buildTLS(node Node) map[string]any {
+	if node.TLS.ServerName == "" && !node.TLS.Reality && len(node.TLS.ALPN) == 0 && node.TLS.Fingerprint == "" {
+		switch strings.ToLower(node.Protocol) {
+		case "shadowsocks", "socks", "http":
+			return nil
+		}
+	}
 	tls := map[string]any{"enabled": true}
 	if node.TLS.ServerName != "" {
 		tls["server_name"] = node.TLS.ServerName
+	}
+	if node.TLS.Insecure {
+		tls["insecure"] = true
 	}
 	if node.TLS.Fingerprint != "" && node.TLS.Fingerprint != "none" {
 		tls["utls"] = map[string]any{"enabled": true, "fingerprint": node.TLS.Fingerprint}
 	}
 	if len(node.TLS.ALPN) > 0 {
 		tls["alpn"] = node.TLS.ALPN
+	}
+	if node.TLS.Reality {
+		reality := map[string]any{"enabled": true}
+		if node.TLS.PublicKey != "" {
+			reality["public_key"] = node.TLS.PublicKey
+		}
+		if node.TLS.ShortID != "" {
+			reality["short_id"] = node.TLS.ShortID
+		}
+		tls["reality"] = reality
 	}
 	return tls
 }
@@ -185,6 +287,14 @@ func buildTransport(node Node) map[string]any {
 
 func buildRouteRules(cfg *Config, policy BridgePolicy, ruleSets map[string]string, trojanTag string) []any {
 	rules := []any{}
+	// An explicit TUN dns_address disables sing-box's implicit hijack, and
+	// the address is inside the private TUN subnet. Catch it before the
+	// private-network direct rule or DNS loops back into the TUN.
+	if cfg.DNS.Enabled && cfg.DNS.DNSAddress != "" {
+		rules = append(rules, map[string]any{
+			"ip_cidr": []string{cfg.DNS.DNSAddress + "/32"}, "action": "hijack-dns",
+		})
+	}
 	rules = append(rules, map[string]any{"ip_is_private": true, "action": "route", "outbound": "direct"})
 	rules = append(rules, map[string]any{"domain_suffix": []string{".local", ".lan", ".internal", ".localhost"}, "action": "route", "outbound": "direct"})
 	if ip := net.ParseIP(cfg.Upstream.Host); ip != nil {
@@ -197,8 +307,10 @@ func buildRouteRules(cfg *Config, policy BridgePolicy, ruleSets map[string]strin
 	}
 
 	if cfg.Split.Adblock {
-		if tag, ok := ruleSets[string(SourceAdlist)]; ok {
-			rules = append(rules, map[string]any{"rule_set": []string{tag}, "action": "reject", "method": "drop"})
+		for _, tag := range []string{"geosite-ads", string(SourceAdlist)} {
+			if _, ok := ruleSets[tag]; ok {
+				rules = append(rules, map[string]any{"rule_set": []string{tag}, "action": "reject", "method": "drop"})
+			}
 		}
 	}
 	for _, action := range []Action{ActionBlock, ActionDirect, ActionProxy} {
@@ -232,25 +344,25 @@ func buildRouteRules(cfg *Config, policy BridgePolicy, ruleSets map[string]strin
 	}
 
 	mode := cfg.Split.Mode
-	switch mode {
-	case ModeSmart, ModeOverseas:
-		if tag, ok := ruleSets[string(SourceGfwlist)]; ok {
-			rules = append(rules, map[string]any{"rule_set": []string{tag}, "action": "route", "outbound": trojanTag})
+	if mode == ModeSmart || mode == ModeOverseas {
+		for _, tag := range []string{string(SourceGfwlist), "geosite-geolocation-!cn"} {
+			if _, ok := ruleSets[tag]; ok {
+				rules = append(rules, map[string]any{"rule_set": []string{tag}, "action": "route", "outbound": trojanTag})
+			}
 		}
-	case ModeTravel:
-		if tag, ok := ruleSets[string(SourceChnlist)]; ok {
-			rules = append(rules, map[string]any{"rule_set": []string{tag}, "action": "route", "outbound": trojanTag})
-		}
-		if tag, ok := ruleSets[string(SourceChnroute)]; ok {
-			rules = append(rules, map[string]any{"rule_set": []string{tag}, "action": "route", "outbound": trojanTag})
+	}
+	if mode == ModeTravel {
+		for _, tag := range []string{string(SourceChnlist), string(SourceChnroute), "geosite-cn", "geoip-cn"} {
+			if _, ok := ruleSets[tag]; ok {
+				rules = append(rules, map[string]any{"rule_set": []string{tag}, "action": "route", "outbound": trojanTag})
+			}
 		}
 	}
 	if mode == ModeOverseas || mode == ModeSmart {
-		if tag, ok := ruleSets[string(SourceChnlist)]; ok {
-			rules = append(rules, map[string]any{"rule_set": []string{tag}, "action": "route", "outbound": "direct"})
-		}
-		if tag, ok := ruleSets[string(SourceChnroute)]; ok {
-			rules = append(rules, map[string]any{"rule_set": []string{tag}, "action": "route", "outbound": "direct"})
+		for _, tag := range []string{string(SourceChnlist), string(SourceChnroute), "geosite-cn", "geoip-cn"} {
+			if _, ok := ruleSets[tag]; ok {
+				rules = append(rules, map[string]any{"rule_set": []string{tag}, "action": "route", "outbound": "direct"})
+			}
 		}
 	}
 	if policy.Exit == ExitBlock {
@@ -286,7 +398,7 @@ func finalOutbound(cfg *Config, policy BridgePolicy, trojanTag string) string {
 	}
 }
 
-func buildDNS(cfg *Config, policy BridgePolicy, ruleSets map[string]string) map[string]any {
+func buildDNS(cfg *Config, policy BridgePolicy, ruleSets map[string]string, trojanTag string) map[string]any {
 	if !cfg.DNS.Enabled {
 		return nil
 	}
@@ -300,8 +412,12 @@ func buildDNS(cfg *Config, policy BridgePolicy, ruleSets map[string]string) map[
 			servers = append(servers, server)
 		}
 	}
+	remote := cfg.DNS.Remote
+	if remote.Detour == "proxy" {
+		remote.Detour = trojanTag
+	}
 	add(cfg.DNS.Domestic)
-	add(cfg.DNS.Remote)
+	add(remote)
 	add(cfg.DNS.Bootstrap)
 	add(cfg.DNS.Company)
 	if len(servers) == 0 {
@@ -313,16 +429,22 @@ func buildDNS(cfg *Config, policy BridgePolicy, ruleSets map[string]string) map[
 	if len(portalDomains) > 0 {
 		rules = append(rules, map[string]any{"domain_suffix": portalDomains, "action": "route", "server": "domestic"})
 	}
-	if tag, ok := ruleSets[string(SourceChnlist)]; ok {
-		rules = append(rules, map[string]any{"rule_set": []string{tag}, "action": "route", "server": "domestic"})
-	}
-	if cfg.Split.Adblock {
-		if tag, ok := ruleSets[string(SourceAdlist)]; ok {
-			rules = append(rules, map[string]any{"rule_set": []string{tag}, "action": "reject", "method": "drop"})
+	for _, tag := range []string{string(SourceChnlist), "geosite-cn"} {
+		if _, ok := ruleSets[tag]; ok {
+			rules = append(rules, map[string]any{"rule_set": []string{tag}, "action": "route", "server": "domestic"})
 		}
 	}
-	if tag, ok := ruleSets[string(SourceGfwlist)]; ok {
-		rules = append(rules, map[string]any{"rule_set": []string{tag}, "action": "route", "server": "remote"})
+	if cfg.Split.Adblock {
+		for _, tag := range []string{"geosite-ads", string(SourceAdlist)} {
+			if _, ok := ruleSets[tag]; ok {
+				rules = append(rules, map[string]any{"rule_set": []string{tag}, "action": "reject", "method": "drop"})
+			}
+		}
+	}
+	for _, tag := range []string{string(SourceGfwlist), "geosite-geolocation-!cn"} {
+		if _, ok := ruleSets[tag]; ok {
+			rules = append(rules, map[string]any{"rule_set": []string{tag}, "action": "route", "server": "remote"})
+		}
 	}
 	final := "remote"
 	if policy.DNS == DNSCompany && cfg.DNS.Company.Enabled {
@@ -356,7 +478,9 @@ func dnsServerObject(up DNSUpstream, needResolver bool) map[string]any {
 		return nil
 	}
 	obj := map[string]any{"type": serverType, "tag": up.Tag}
-	if up.Detour != "" {
+	// sing-box 1.14 rejects a DNS detour to the built-in empty direct
+	// outbound. Leaving detour unset is the direct path.
+	if up.Detour != "" && !strings.EqualFold(up.Detour, "direct") {
 		obj["detour"] = up.Detour
 	}
 	if needResolver && up.Tag != "bootstrap" {
@@ -412,6 +536,12 @@ func localRuleSets(cfg *Config, stateDir string) map[string]string {
 			continue
 		}
 		result[string(source.Category)] = path
+	}
+	for _, tag := range []string{"geosite-cn", "geosite-geolocation-!cn", "geosite-ads", "geoip-cn"} {
+		path := filepath.Join(stateDir, "rulesets", tag+".json")
+		if _, err := os.Stat(path); err == nil {
+			result[tag] = path
+		}
 	}
 	return result
 }

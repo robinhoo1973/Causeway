@@ -18,9 +18,20 @@ func (ui *App) pageOverview() fyne.CanvasObject {
 	if status.NodeConfigured {
 		stateText = "运行正常"
 	}
+	stateColor := colorAmber
+	if status.NodeConfigured {
+		stateColor = colorAccent
+	}
 	hero := container.NewVBox(
-		container.NewHBox(statusDot(colorAccent), heading(stateText), chip("公司代理 → Trojan 分流", "direct")),
+		container.NewHBox(statusDot(stateColor), heading(stateText), chip("公司代理 → Trojan 分流", "direct")),
 		body("公司代理可达时 Trojan 经 HTTP CONNECT 出站；家庭网络按模式直连；未知网络默认阻断。"),
+		container.NewHBox(
+			chip("本机应用", "direct"), muted("→"),
+			chip("本地代理 :2080", "proxy"), muted("→"),
+			chip("公司代理", "proxy"), muted("→"),
+			chip("Trojan 节点", "proxy"), muted("→"),
+			chip("互联网", "direct"),
+		),
 		container.NewGridWithColumns(4,
 			metric("本地代理", ":2080", "mixed · 仅本机"),
 			metric("用户规则", strconv.Itoa(status.Split.Policy.Count(core.ActionProxy)+status.Split.Policy.Count(core.ActionDirect)+status.Split.Policy.Count(core.ActionBlock)), "代理 / 直连 / 拦截"),
@@ -30,8 +41,13 @@ func (ui *App) pageOverview() fyne.CanvasObject {
 	)
 	heroPanel := panel("当前通路", hero)
 
+	nodeValue := "尚未配置"
+	if status.Node.Server != "" {
+		nodeValue = status.Node.Server + ":" + strconv.Itoa(status.Node.Port)
+	}
 	nodeRows := [][]string{
-		{"服务器", firstNonEmpty(status.Node.Server, "尚未配置") + ":" + strconv.Itoa(status.Node.Port)},
+		{"协议", firstNonEmpty(status.Node.Protocol, "trojan")},
+		{"服务器", nodeValue},
 		{"传输", firstNonEmpty(status.Node.Transport.Type, "tcp") + " " + status.Node.Transport.Path},
 		{"TLS / SNI", firstNonEmpty(status.Node.TLS.ServerName, "自动")},
 		{"密码", status.Node.Password},
@@ -80,6 +96,7 @@ func (ui *App) pageOverview() fyne.CanvasObject {
 	)
 	return container.NewVBox(
 		heroPanel,
+		ui.siteTilesPanel(),
 		actions,
 		container.NewGridWithColumns(2, nodePanel, rulePanel),
 		bridgePanel,
@@ -89,7 +106,7 @@ func (ui *App) pageOverview() fyne.CanvasObject {
 func (ui *App) pageNode() fyne.CanvasObject {
 	status := ui.status
 	urlEntry := widget.NewEntry()
-	urlEntry.SetPlaceHolder("trojan://password@example.com:443?type=ws&path=%2Fws#name")
+	urlEntry.SetPlaceHolder("trojan:// / vless:// / vmess:// / ss:// / hysteria2:// / tuic:// / socks5://")
 
 	server := widget.NewEntry()
 	server.SetText(status.Node.Server)
@@ -97,6 +114,18 @@ func (ui *App) pageNode() fyne.CanvasObject {
 	if status.Node.Port > 0 {
 		port.SetText(strconv.Itoa(status.Node.Port))
 	}
+	protocol := widget.NewSelect([]string{"trojan", "vless", "vmess", "shadowsocks", "hysteria2", "tuic", "socks", "http"}, nil)
+	protocol.SetSelected(firstNonEmpty(status.Node.Protocol, "trojan"))
+	uuid := widget.NewEntry()
+	uuid.SetPlaceHolder("VLESS/VMess/TUIC UUID；留空保留")
+	method := widget.NewEntry()
+	method.SetText(status.Node.Method)
+	flow := widget.NewEntry()
+	flow.SetText(status.Node.Flow)
+	publicKey := widget.NewEntry()
+	publicKey.SetPlaceHolder("Reality public key")
+	shortID := widget.NewEntry()
+	shortID.SetPlaceHolder("Reality short id")
 	password := widget.NewPasswordEntry()
 	password.SetPlaceHolder("留空保留当前密码")
 	transport := widget.NewSelect([]string{"tcp", "ws", "grpc", "httpupgrade", "http"}, nil)
@@ -119,7 +148,7 @@ func (ui *App) pageNode() fyne.CanvasObject {
 		ui.info("导入成功", "节点："+firstNonEmpty(view.Name, view.Server)+"\n保存前请执行测试。")
 		ui.refresh()
 	})
-	importPanel := panel("从 trojan:// 链接导入", container.NewVBox(
+	importPanel := panel("从分享链接导入", container.NewVBox(
 		field("节点链接", urlEntry),
 		importBtn,
 		muted("凭据只在本机处理；拒绝关闭证书校验的链接。"),
@@ -127,8 +156,14 @@ func (ui *App) pageNode() fyne.CanvasObject {
 
 	form := container.NewVBox(
 		widget.NewForm(
+			widget.NewFormItem("协议", protocol),
 			widget.NewFormItem("服务器", server),
 			widget.NewFormItem("端口", port),
+			widget.NewFormItem("UUID", uuid),
+			widget.NewFormItem("Method", method),
+			widget.NewFormItem("Flow", flow),
+			widget.NewFormItem("Reality Public Key", publicKey),
+			widget.NewFormItem("Reality Short ID", shortID),
 			widget.NewFormItem("密码", password),
 			widget.NewFormItem("传输", transport),
 			widget.NewFormItem("Host", host),
@@ -141,17 +176,24 @@ func (ui *App) pageNode() fyne.CanvasObject {
 		button("测试并保存", widget.HighImportance, func() {
 			portValue, _ := strconv.Atoi(strings.TrimSpace(port.Text))
 			node := core.Node{
+				Protocol: protocol.Selected,
 				Name:     firstNonEmpty(status.Node.Name, server.Text),
 				Server:   strings.TrimSpace(server.Text),
 				Port:     portValue,
+				UUID:     strings.TrimSpace(uuid.Text),
+				Method:   strings.TrimSpace(method.Text),
+				Flow:     strings.TrimSpace(flow.Text),
 				Password: password.Text,
-				Transport: core.Transport{
-					Type: transport.Selected, Host: strings.TrimSpace(host.Text),
-					Path: strings.TrimSpace(path.Text),
-				},
 				TLS: core.TLS{
 					ServerName:  strings.TrimSpace(sni.Text),
 					Fingerprint: fingerprint.Selected,
+					PublicKey:   strings.TrimSpace(publicKey.Text),
+					ShortID:     strings.TrimSpace(shortID.Text),
+					Reality:     strings.TrimSpace(publicKey.Text) != "",
+				},
+				Transport: core.Transport{
+					Type: transport.Selected, Host: strings.TrimSpace(host.Text),
+					Path: strings.TrimSpace(path.Text),
 				},
 			}
 			if _, err := ui.svc.SaveNode(node); err != nil {

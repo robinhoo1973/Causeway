@@ -47,20 +47,31 @@ type actionMsg struct {
 	err  error
 }
 
+type logsMsg struct {
+	text string
+	err  error
+}
+
 type Model struct {
-	svc     *svcapp.Service
+	svc     svcapp.Backend
 	status  svcapp.ServiceStatus
 	screen  int
 	width   int
 	height  int
 	busy    bool
 	message string
+	logs    string
 }
 
 func Run() error {
-	model := &Model{svc: svcapp.New(), width: 120, height: 36}
+	backend, err := svcapp.NewBackend()
+	if err != nil {
+		return err
+	}
+	defer backend.Close()
+	model := &Model{svc: backend, width: 120, height: 36}
 	model.status = model.svc.Status()
-	_, err := tea.NewProgram(model, tea.WithAltScreen()).Run()
+	_, err = tea.NewProgram(model, tea.WithAltScreen()).Run()
 	return err
 }
 
@@ -80,6 +91,16 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.status = m.svc.Status()
 		}
 		return m, nil
+	case logsMsg:
+		m.busy = false
+		if msg.err != nil {
+			m.logs = "无法读取日志：" + msg.err.Error()
+		} else if msg.text == "" {
+			m.logs = "暂无 causeway.service 日志。"
+		} else {
+			m.logs = msg.text
+		}
+		return m, nil
 	case tea.KeyMsg:
 		if m.busy {
 			return m, nil
@@ -87,8 +108,16 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch msg.String() {
 		case "q", "ctrl+c":
 			return m, tea.Quit
-		case "1", "2", "3", "4", "5", "6", "7":
+		case "1", "2", "3", "4", "5", "6":
 			m.screen = int(msg.String()[0] - '1')
+		case "7":
+			m.screen = 6
+			m.busy = true
+			m.logs = "正在读取 causeway.service 日志…"
+			return m, func() tea.Msg {
+				text, err := m.svc.Logs(80)
+				return logsMsg{text: text, err: err}
+			}
 		case "r":
 			m.status = m.svc.Status()
 			m.message = "已刷新"
@@ -109,6 +138,15 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					return actionMsg{err: err}
 				}
 				return actionMsg{text: result.Message}
+			}
+		case "u":
+			m.busy = true
+			return m, func() tea.Msg {
+				message, err := m.svc.RefreshSources()
+				if err != nil {
+					return actionMsg{err: err}
+				}
+				return actionMsg{text: message}
 			}
 		case "m":
 			current := m.status.Split.Mode
@@ -141,12 +179,26 @@ func (m *Model) View() string {
 	if m.message != "" {
 		parts = append(parts, amber.Render("  "+m.message))
 	}
-	parts = append(parts, m.keybar(width))
-	return strings.Join(parts, "\n")
+	content := strings.Join(parts, "\n")
+	if m.height > 0 {
+		lines := strings.Count(content, "\n") + 1
+		target := m.height - 1
+		if target > lines {
+			content += strings.Repeat("\n", target-lines)
+		}
+	}
+	return content + "\n" + m.keybar(width)
 }
 
 func (m *Model) header(width int) string {
-	left := accent.Bold(true).Render("CAUSEWAY") + faint.Render("  │  ") + text.Render("网络通路控制台")
+	versionText := ""
+	if m.status.Version != "" {
+		versionText = "  v" + m.status.Version
+		if m.status.Build != "" {
+			versionText += " · " + m.status.Build
+		}
+	}
+	left := accent.Bold(true).Render("CAUSEWAY") + faint.Render("  │  ") + text.Render("网络通路控制台") + faint.Render(versionText)
 	right := muted.Render("引擎 " + firstNonEmpty(m.status.Engine, "—") + "  ·  " + m.status.NetworkMode.Label() + "  ·  " + fmt.Sprintf("%dx%d", m.width, m.height))
 	gap := width - lipgloss.Width(left) - lipgloss.Width(right) - 2
 	if gap < 1 {
@@ -214,6 +266,7 @@ func (m *Model) overviewScreen(width int, narrow bool) string {
 func (m *Model) nodeScreen(width int, narrow bool) string {
 	node := m.status.Node
 	left := text.Bold(true).Render("节点") + "\n" +
+		"协议     " + firstNonEmpty(node.Protocol, "trojan") + "\n" +
 		"服务器   " + firstNonEmpty(node.Server, "未配置") + "\n" +
 		fmt.Sprintf("端口     %d\n", node.Port) +
 		"传输     " + firstNonEmpty(node.Transport.Type, "tcp") + "\n" +
@@ -252,17 +305,13 @@ func (m *Model) rulesScreen(width int, narrow bool) string {
 		text.Bold(true).Render("快捷键") + "\n" +
 		muted.Render("m 切换模式  a 应用  r 刷新")
 	modeLine := strings.Join(modes, " ")
-	return box.Width(width).Render(modeLine + "\n" + renderPair(flow, right, width-2, narrow))
+	return box.Width(width).Render(modeLine) + "\n" + renderPair(flow, right, width, narrow)
 }
 
 func (m *Model) dataScreen(width int, narrow bool) string {
 	var rows []string
 	for _, source := range m.status.Sources.Sources {
-		status := source.Status
-		if status == "" {
-			status = "未下载"
-		}
-		rows = append(rows, fmt.Sprintf("%-26s %-8s %-12s %s", source.Name, source.Format, humanSize(source.Size), status))
+		rows = append(rows, fmt.Sprintf("%-26s %-8s %-12s %s", source.Name, source.Format, humanSize(source.Size), core.SourceStatusLabel(source.Status)))
 	}
 	content := text.Bold(true).Render("下载状态 · "+fmt.Sprintf("%d/%d 就绪", m.status.Sources.Ready(), m.status.Sources.Total())) + "\n" +
 		strings.Join(rows, "\n")
@@ -320,14 +369,22 @@ func (m *Model) diagScreen(width int, narrow bool) string {
 		}
 		services = append(services, fmt.Sprintf("%-24s %-10s %s", service.Name, state, service.Enabled))
 	}
+	versionText := ""
+	if m.status.Version != "" {
+		versionText = "v" + m.status.Version
+		if m.status.Build != "" {
+			versionText += " · build " + m.status.Build
+		}
+	}
 	left := text.Bold(true).Render("系统服务") + "\n" +
 		strings.Join(services, "\n") + "\n\n" +
+		muted.Render(versionText) + "\n" +
 		muted.Render("配置 "+m.status.ConfigPath)
-	right := text.Bold(true).Render("日志") + "\n" +
-		"10:41  node.test        PASS 87ms\n" +
-		"10:38  bridge.switch    office\n" +
-		"10:32  rules.apply      144 entries\n" +
-		"09:15  recover          clean"
+	logs := strings.TrimRight(m.logs, "\n")
+	if logs == "" {
+		logs = "按 7 读取 journalctl -u causeway.service"
+	}
+	right := text.Bold(true).Render("日志") + "\n" + faint.Render(truncateLines(logs, 14))
 	return renderPair(left, right, width, narrow)
 }
 
@@ -417,4 +474,12 @@ func renderPair(left, right string, width int, narrow bool) string {
 		box.Width(leftW).Render(left),
 		boxWide.Width(rightW).Render(right),
 	)
+}
+
+func truncateLines(value string, max int) string {
+	lines := strings.Split(value, "\n")
+	if len(lines) > max {
+		lines = lines[len(lines)-max:]
+	}
+	return strings.Join(lines, "\n")
 }

@@ -42,10 +42,21 @@ func (p Paths) Runtime(name string) string { return filepath.Join(p.RuntimeDir, 
 func (p Paths) State(name string) string   { return filepath.Join(p.StateDir, name) }
 
 func (p Paths) Ensure() error {
-	for _, dir := range []string{p.ConfigDir, p.StateDir, p.RuntimeDir} {
+	return p.EnsureConfig()
+}
+
+func (p Paths) EnsureConfig() error {
+	for _, dir := range []string{p.ConfigDir, p.StateDir} {
 		if err := os.MkdirAll(dir, 0o750); err != nil {
 			return fmt.Errorf("create %s: %w", dir, err)
 		}
+	}
+	return nil
+}
+
+func (p Paths) EnsureRuntime() error {
+	if err := os.MkdirAll(p.RuntimeDir, 0o750); err != nil {
+		return fmt.Errorf("create %s: %w", p.RuntimeDir, err)
 	}
 	return nil
 }
@@ -75,7 +86,7 @@ func (s *Store) Load() (*core.Config, error) {
 }
 
 func (s *Store) Save(cfg *core.Config) error {
-	if err := s.Paths.Ensure(); err != nil {
+	if err := s.Paths.EnsureConfig(); err != nil {
 		return err
 	}
 	cfg.Normalize()
@@ -88,7 +99,7 @@ func (s *Store) Save(cfg *core.Config) error {
 }
 
 func (s *Store) WriteRuntime(name string, data []byte) (string, error) {
-	if err := s.Paths.Ensure(); err != nil {
+	if err := s.Paths.EnsureRuntime(); err != nil {
 		return "", err
 	}
 	path := s.Paths.Runtime(name)

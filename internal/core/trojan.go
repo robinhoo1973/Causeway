@@ -294,6 +294,7 @@ func ParseTrojanURL(raw string) (ParseResult, error) {
 	}
 
 	node := Node{
+		Protocol:  "trojan",
 		Name:      firstNonEmpty(parts.Fragment, fields["remarks"], fields["name"]),
 		Server:    server,
 		Port:      port,

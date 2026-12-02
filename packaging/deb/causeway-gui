@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+BIN="${CAUSEWAY_BIN:-/usr/bin/causeway}"
+if [ ! -x "$BIN" ]; then
+  BIN=/usr/local/bin/causeway
+fi
+if "$BIN" gui; then
+  exit 0
+fi
+if command -v zenity >/dev/null 2>&1; then
+  zenity --error --title=Causeway --text="Causeway 启动失败：授权取消、缺少显示环境或后端错误。请从终端运行 causeway gui 查看详情。" 2>/dev/null || true
+elif command -v notify-send >/dev/null 2>&1; then
+  notify-send -u critical "Causeway" "启动失败：授权取消、缺少显示环境或后端错误。" 2>/dev/null || true
+fi
+exit 1
