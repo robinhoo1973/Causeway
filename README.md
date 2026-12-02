@@ -6,6 +6,8 @@
 
 ![Causeway GUI 总览](docs/images/gui-overview.png)
 
+标题栏和底部状态栏显示当前版本与构建号，例如 `v0.1.0 · build 20261202-15c6aa8`。
+
 ## 特性
 
 - **桌面 GUI**：InkBridge 风格无边框标题栏，主屏居中，拖动、最小化、最大化、关闭与边缘缩放；六个功能页。
