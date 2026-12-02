@@ -32,9 +32,16 @@ YYYYMMDD-<7位提交SHA>
 参考 luci-app-causeway 的“发布版本 + 构建号分离”模式：
 
 1. 修改 `version.txt`。
-2. 提交并打 `v<version>` tag。
-3. CI 按 tag 构建并上传 artifact。
-4. 发布说明写清版本、构建号、数据面 sing-box 版本和兼容性。
-5. 用户用包管理器安装/升级；Causeway 自身不自动覆盖正在运行的二进制。
+2. push 到 master 只运行普通 CI，不自动发布。
+3. 推送 `v<version>-r<build>` tag，或手动运行 release workflow，才构建 Linux/macOS/Windows 原生二进制并创建 GitHub Release。
+4. release 包含 `MANIFEST.json`、`SHA256SUMS` 和三个平台二进制；发布前先创建 draft，校验远端资产后再公开。
+5. 用户从 GitHub Release 下载二进制；Causeway 自身不自动覆盖正在运行的二进制。
 
-`gh workflow run build.yml` 可手动触发一次编译；`push` / `pull_request` 也会触发 CI。
+示例：
+
+```bash
+git tag v0.1.0-r1
+git push origin v0.1.0-r1
+# 或
+gh workflow run release.yml --ref master
+```

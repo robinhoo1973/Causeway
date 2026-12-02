@@ -1,0 +1,201 @@
+name: release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: Resolve version
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      build: ${{ steps.ver.outputs.build }}
+      build_id: ${{ steps.ver.outputs.build_id }}
+      tag: ${{ steps.ver.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve release identity
+        id: ver
+        shell: bash
+        run: |
+          version=$(tr -d '[:space:]' < version.txt)
+          build=""
+          tag=""
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            tag="$GITHUB_REF_NAME"
+            if [[ "$tag" =~ ^v${version}-r([0-9]+)$ ]]; then
+              build="${BASH_REMATCH[1]}"
+            fi
+          fi
+          if [[ -z "$build" ]]; then
+            build="$GITHUB_RUN_NUMBER"
+          fi
+          if [[ -z "$tag" ]]; then
+            tag="v${version}-r${build}"
+          fi
+          build_id="$(date -u +%Y%m%d)-r${build}"
+          {
+            echo "version=$version"
+            echo "build=$build"
+            echo "build_id=$build_id"
+            echo "tag=$tag"
+          } >> "$GITHUB_OUTPUT"
+          echo "release $tag version $version build $build_id"
+
+  linux:
+    needs: version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install GUI build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc pkg-config libgl1-mesa-dev libx11-dev libxcursor-dev libxrandr-dev \
+            libxinerama-dev libxi-dev libxkbcommon-dev libxxf86vm-dev libwayland-dev
+      - name: Build Linux amd64
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          BUILD_ID: ${{ needs.version.outputs.build_id }}
+        run: scripts/build-binary.sh dist/causeway-linux-amd64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-amd64
+          path: dist/causeway-linux-amd64
+          if-no-files-found: error
+
+  macos:
+    needs: version
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build macOS arm64
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          BUILD_ID: ${{ needs.version.outputs.build_id }}
+        run: scripts/build-macos.sh dist/causeway-macos-arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos-arm64
+          path: dist/causeway-macos-arm64
+          if-no-files-found: error
+
+  windows:
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install MinGW
+        run: choco install mingw -y --no-progress
+      - name: Build Windows amd64
+        shell: pwsh
+        env:
+          BUILD_ID: ${{ needs.version.outputs.build_id }}
+        run: |
+          $env:PATH = "C:\ProgramData\chocolatey\bin;$env:PATH"
+          scripts\build-windows.ps1 -Out dist\causeway-windows-amd64.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-amd64
+          path: dist/causeway-windows-amd64.exe
+          if-no-files-found: error
+
+  publish:
+    needs: [version, linux, macos, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release
+          merge-multiple: true
+      - name: Create manifest and checksums
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          BUILD: ${{ needs.version.outputs.build }}
+          BUILD_ID: ${{ needs.version.outputs.build_id }}
+        run: |
+          set -euo pipefail
+          cd release
+          sha256sum * > SHA256SUMS
+          python3 - <<'PY'
+          import hashlib, json, os
+          assets=[]
+          for name in sorted(os.listdir('.')):
+              if name in ('MANIFEST.json','SHA256SUMS') or not os.path.isfile(name):
+                  continue
+              data=open(name,'rb').read()
+              assets.append({'file':name,'size':len(data),'sha256':hashlib.sha256(data).hexdigest()})
+          manifest={
+              'version':os.environ['VERSION'],
+              'build':os.environ['BUILD'],
+              'build_id':os.environ['BUILD_ID'],
+              'commit':os.environ.get('GITHUB_SHA',''),
+              'assets':assets,
+          }
+          open('MANIFEST.json','w').write(json.dumps(manifest,indent=2,ensure_ascii=False)+'\n')
+          PY
+          ls -lh
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+          VERSION: ${{ needs.version.outputs.version }}
+          BUILD: ${{ needs.version.outputs.build }}
+          BUILD_ID: ${{ needs.version.outputs.build_id }}
+        run: |
+          set -euo pipefail
+          NOTES=$(cat <<EOF
+          Version: ${VERSION}
+          Build: ${BUILD}
+          Build ID: ${BUILD_ID}
+          Commit: ${GITHUB_SHA}
+          Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
+
+          Native binaries:
+          - causeway-linux-amd64
+          - causeway-macos-arm64
+          - causeway-windows-amd64.exe
+
+          MANIFEST.json and SHA256SUMS are authoritative.
+          EOF
+          )
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release/* --clobber
+          else
+            gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "$TAG" --notes "$NOTES"
+            gh release upload "$TAG" release/* --clobber
+          fi
+          python3 - "$TAG" <<'PY'
+          import json, subprocess, sys
+          tag=sys.argv[1]
+          local={a['file'] for a in json.load(open('release/MANIFEST.json'))['assets']}
+          out=json.loads(subprocess.check_output(['gh','release','view',tag,'--json','assets']))
+          remote={a['name'] for a in out.get('assets',[])}
+          missing=sorted(local-remote)
+          if missing:
+              raise SystemExit('missing release assets: '+', '.join(missing))
+          print('release assets verified:', len(local))
+          PY
+          gh release edit "$TAG" --draft=false
