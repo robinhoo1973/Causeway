@@ -14,6 +14,8 @@ import (
 	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
+
+	"github.com/robinhoo1973/causeway/internal/platform"
 )
 
 // prepareLinuxTitlebar forces X11 when possible so the client-side titlebar
@@ -57,7 +59,7 @@ func (ui *App) buildCustomTitlebar() fyne.CanvasObject {
 	left := container.NewHBox(icon, titleBox)
 
 	adminLabel := "用户模式"
-	if os.Geteuid() == 0 {
+	if platform.IsElevated() {
 		adminLabel = "管理员模式"
 	}
 	engine := firstNonEmpty(ui.status.Engine, "sing-box")

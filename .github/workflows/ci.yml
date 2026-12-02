@@ -9,6 +9,19 @@ permissions:
   contents: read
 
 jobs:
+  cross-build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Cross-build non-GUI packages
+        run: |
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./internal/app ./internal/tui ./internal/webui ./internal/platform ./internal/config ./internal/core ./internal/version
+          GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./internal/app ./internal/tui ./internal/webui ./internal/platform ./internal/config ./internal/core ./internal/version
+
   build:
     runs-on: ubuntu-24.04
     steps:

@@ -2,7 +2,7 @@ package gui
 
 import (
 	"fmt"
-	"os"
+	"runtime"
 	"strings"
 	"sync/atomic"
 
@@ -16,6 +16,7 @@ import (
 
 	svcapp "github.com/robinhoo1973/causeway/internal/app"
 	"github.com/robinhoo1973/causeway/internal/core"
+	"github.com/robinhoo1973/causeway/internal/platform"
 )
 
 type App struct {
@@ -64,8 +65,16 @@ func Run() error {
 	}
 	defer backend.Close()
 	ui.status = ui.svc.Status()
+	if label := ui.versionLabel(); label != "" {
+		win.SetTitle("Causeway — 网络通路控制台 · " + label)
+	}
 	ui.current = "overview"
 	win.SetContent(ui.buildRoot())
+	if runtime.GOOS != "linux" {
+		// Windows and macOS keep their native window chrome; the Linux
+		// client-side titlebar is not duplicated inside the content.
+		ui.titleHost.Hide()
+	}
 	win.Resize(fyne.NewSize(1440, 900))
 	win.CenterOnScreen()
 	win.Canvas().SetOnTypedKey(func(ev *fyne.KeyEvent) {
@@ -121,7 +130,7 @@ func (ui *App) buildTitlebar() fyne.CanvasObject {
 	}
 	left := container.NewHBox(icon, headerBox)
 	adminLabel := "用户模式"
-	if os.Geteuid() == 0 {
+	if platform.IsElevated() {
 		adminLabel = "管理员模式"
 	}
 	engine := firstNonEmpty(ui.status.Engine, "sing-box")

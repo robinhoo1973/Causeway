@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/robinhoo1973/causeway/internal/app"
 	"github.com/robinhoo1973/causeway/internal/askpass"
 	"github.com/robinhoo1973/causeway/internal/gui"
+	"github.com/robinhoo1973/causeway/internal/platform"
 	"github.com/robinhoo1973/causeway/internal/tui"
 	"github.com/robinhoo1973/causeway/internal/version"
 	"github.com/robinhoo1973/causeway/internal/webui"
@@ -29,6 +31,16 @@ func main() {
 		return
 	}
 	command := os.Args[1]
+	if runtime.GOOS == "windows" && needsWindowsElevation(command) && !platform.IsElevated() {
+		started, err := platform.RelaunchElevated(os.Args[1:])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		if started {
+			return
+		}
+	}
 	requireRoot(command)
 	svc := app.New()
 	switch command {
@@ -112,7 +124,7 @@ func main() {
 		}
 		fmt.Printf("%s · %s · %s\n", state.Mode.Label(), state.Fingerprint, state.Detail)
 	case "helper":
-		if os.Geteuid() != 0 {
+		if !platform.IsElevated() {
 			fmt.Fprintln(os.Stderr, "helper requires root")
 			os.Exit(2)
 		}
@@ -170,8 +182,17 @@ func runDaemon(svc *app.Service) {
 	}
 }
 
+func needsWindowsElevation(command string) bool {
+	switch command {
+	case "version", "--version", "-v", "help", "--help", "-h", "askpass":
+		return false
+	default:
+		return true
+	}
+}
+
 func requireRoot(command string) {
-	if os.Geteuid() == 0 || os.Getenv("CAUSEWAY_CONFIG_DIR") != "" {
+	if platform.IsElevated() || os.Getenv("CAUSEWAY_CONFIG_DIR") != "" {
 		return
 	}
 	switch command {

@@ -10,14 +10,11 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/robinhoo1973/causeway/internal/config"
 	"github.com/robinhoo1973/causeway/internal/core"
-	"github.com/robinhoo1973/causeway/internal/platform"
 )
 
 type ProbeResult struct {
@@ -86,7 +83,7 @@ func (s *Service) DetectNetwork() (NetworkState, error) {
 		upstream = ProbeResult{OK: false, Detail: probeErr.Error()}
 	}
 	direct := s.ProbeDirect()
-	state := NetworkState{CheckedAt: time.Now(), Fingerprint: linuxFingerprint()}
+	state := NetworkState{CheckedAt: time.Now(), Fingerprint: networkFingerprint()}
 	switch {
 	case upstream.OK:
 		state.Mode = core.NetworkOffice
@@ -120,9 +117,9 @@ func (s *Service) ReconcileNetwork() (NetworkState, error) {
 		return state, err
 	}
 	if state.Mode != before {
-		service := platform.SystemctlShow("causeway.service")
+		service := s.dataPlaneState()
 		if service.OK || service.Active == "activating" {
-			_ = platform.Systemctl("restart", "causeway.service")
+			_ = s.restartDataPlane()
 		}
 	}
 	return state, nil
@@ -145,51 +142,12 @@ func portalDetected() bool {
 	return resp.StatusCode >= 300 || !strings.Contains(string(body), "Success")
 }
 
-func linuxFingerprint() string {
+func networkFingerprint() string {
 	iface, gateway := defaultRoute()
-	mac := ""
-	if iface != "" {
-		if data, err := os.ReadFile(filepath.Join("/sys/class/net", iface, "address")); err == nil {
-			mac = strings.TrimSpace(string(data))
-		}
-	}
+	mac := interfaceMAC(iface)
 	if iface == "" && gateway == "" && mac == "" {
 		return ""
 	}
 	sum := sha256.Sum256([]byte(iface + "|" + gateway + "|" + mac))
 	return hex.EncodeToString(sum[:])
-}
-
-func defaultRoute() (string, string) {
-	data, err := os.ReadFile("/proc/net/route")
-	if err != nil {
-		return "", ""
-	}
-	scanner := bufio.NewScanner(strings.NewReader(string(data)))
-	scanner.Scan()
-	for scanner.Scan() {
-		fields := strings.Fields(scanner.Text())
-		if len(fields) < 4 || fields[1] != "00000000" {
-			continue
-		}
-		gateway := parseHexIPv4(fields[2])
-		return fields[0], gateway
-	}
-	return "", ""
-}
-
-func parseHexIPv4(value string) string {
-	if len(value) != 8 {
-		return ""
-	}
-	var octets [4]int
-	for i := 0; i < 4; i++ {
-		var octet int
-		_, err := fmt.Sscanf(value[i*2:i*2+2], "%02x", &octet)
-		if err != nil {
-			return ""
-		}
-		octets[3-i] = octet
-	}
-	return fmt.Sprintf("%d.%d.%d.%d", octets[0], octets[1], octets[2], octets[3])
 }
