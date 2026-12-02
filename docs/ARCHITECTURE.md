@@ -90,6 +90,10 @@ Linux 读取默认路由、网卡 MAC，生成 SHA256 指纹，写入 `/var/lib/
 | `/run/causeway/config.json` | 运行配置 |
 | `/etc/resolv.conf` | 启用 DNS 接管时备份/恢复目标 |
 
+## Windows / macOS 数据面
+
+Windows 与 macOS 没有 systemd。helper/管理员进程启动 `sing-box` 子进程，PID 与日志写入状态目录；`Apply` 启动/重启子进程和 `causewayd`，停止操作杀掉两个 PID。DNS 备份分别使用 `networksetup` 与 PowerShell `Get-DnsClientServerAddress`；网络指纹使用 `route`/`ifconfig` 与 `route print`/`getmac`。
+
 ## 失败处理
 
 - 配置原子写入：临时文件 + fsync/rename。

@@ -125,12 +125,8 @@ func DetectEngine(preferred string) string {
 	if preferred != "" && HasCommand(preferred) {
 		return preferred
 	}
-	for _, candidate := range []string{
-		os.Getenv("CAUSEWAY_SINGBOX"),
-		"/usr/lib/causeway/bin/sing-box",
-		"/usr/bin/sing-box",
-		"/usr/local/bin/sing-box",
-	} {
+	candidates := append([]string{os.Getenv("CAUSEWAY_SINGBOX")}, extraEnginePaths()...)
+	for _, candidate := range candidates {
 		if candidate == "" {
 			continue
 		}

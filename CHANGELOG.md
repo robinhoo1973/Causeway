@@ -24,6 +24,11 @@
 - 普通用户启动 + `sudo -A` askpass / `pkexec` 回退。
 - 修复页面内容撑大窗口、桥接卡片裁切、数据源状态本地化、静态假日志和静态 DNS 状态。
 
+### 平台
+- Windows：UAC 提权、进程化 sing-box 数据面、`%ProgramData%` 路径、DNS 备份/恢复、`route print`/`getmac` 网络指纹。
+- macOS：sudo askpass、进程化 sing-box 数据面、`/usr/local/etc/causeway` 路径、`networksetup` DNS、`route`/`ifconfig` 网络指纹。
+- Linux 继续使用 systemd。
+
 ### 工程
 - deb 打包、systemd 单元、桌面启动器、askpass symlink。
 - arm64 端到端验证：CLI、Helper、GUI、TUI、Web、关闭 Passwall 网络场景。

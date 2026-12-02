@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -40,6 +41,12 @@ func NewRemote() (*Remote, error) {
 		command = "sudo"
 		args = append(args, "-A")
 		askpass := "/usr/bin/causeway-askpass"
+		if _, err := os.Stat(askpass); err != nil {
+			sibling := filepath.Join(filepath.Dir(exe), "causeway-askpass")
+			if _, siblingErr := os.Stat(sibling); siblingErr == nil {
+				askpass = sibling
+			}
+		}
 		if _, err := os.Stat(askpass); err != nil {
 			dir, err := os.MkdirTemp("", "causeway-askpass-")
 			if err != nil {

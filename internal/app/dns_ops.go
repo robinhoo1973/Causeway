@@ -8,10 +8,10 @@ import (
 	"time"
 
 	"github.com/robinhoo1973/causeway/internal/config"
-	"github.com/robinhoo1973/causeway/internal/platform"
 )
 
 type dnsBackup struct {
+	Kind      string    `json:"kind,omitempty"`
 	Path      string    `json:"path"`
 	Content   []byte    `json:"content"`
 	Mode      uint32    `json:"mode"`
@@ -30,17 +30,11 @@ type LeakResult struct {
 }
 
 func (s *Service) BackupDNS() (string, error) {
-	path := "/etc/resolv.conf"
-	data, err := os.ReadFile(path)
+	backup, err := platformDNSBackup()
 	if err != nil {
 		return "", err
 	}
-	info, _ := os.Stat(path)
-	mode := uint32(0o644)
-	if info != nil {
-		mode = uint32(info.Mode().Perm())
-	}
-	backup := dnsBackup{Path: path, Content: data, Mode: mode, CreatedAt: time.Now()}
+	backup.CreatedAt = time.Now()
 	payload, err := json.MarshalIndent(backup, "", "  ")
 	if err != nil {
 		return "", err
@@ -62,20 +56,18 @@ func (s *Service) RestoreDNS() (string, error) {
 	if err := json.Unmarshal(data, &backup); err != nil {
 		return "", err
 	}
-	if backup.Path == "" || len(backup.Content) == 0 {
+	if len(backup.Content) == 0 {
 		return "", fmt.Errorf("DNS 备份无效")
 	}
-	if err := os.WriteFile(backup.Path, backup.Content, os.FileMode(backup.Mode)); err != nil {
+	if err := platformDNSRestore(backup); err != nil {
 		return "", err
 	}
-	flushDNSCache()
-	return fmt.Sprintf("已恢复 %s（备份时间 %s）", backup.Path, backup.CreatedAt.Format(time.RFC3339)), nil
-}
-
-func flushDNSCache() {
-	if platform.HasCommand("resolvectl") {
-		_ = platform.CommandVersion("resolvectl", "flush-caches")
+	platformFlushDNS()
+	label := backup.Path
+	if label == "" {
+		label = backup.Kind
 	}
+	return fmt.Sprintf("已恢复 %s（备份时间 %s）", label, backup.CreatedAt.Format(time.RFC3339)), nil
 }
 
 func (s *Service) DNSLeakTest() (LeakResult, error) {
@@ -86,7 +78,7 @@ func (s *Service) DNSLeakTest() (LeakResult, error) {
 			result.OK = false
 		}
 	}
-	service := platform.SystemctlShow("causeway.service")
+	service := s.dataPlaneState()
 	add("causeway.service", service.OK, service.Active)
 	runtime := s.Store.Paths.Runtime("config.json")
 	data, err := os.ReadFile(runtime)
@@ -103,23 +95,9 @@ func (s *Service) DNSLeakTest() (LeakResult, error) {
 	} else {
 		add("DNS 接管配置", false, "DNS 接管未启用")
 	}
-	nameserver := systemNameserver()
+	nameserver := platformNameserver()
 	add("系统 DNS", nameserver != "", nameserver)
 	add("DoT 阻断", cfg.DNS.BlockDoT, fmt.Sprintf("%v", cfg.DNS.BlockDoT))
 	add("失败关闭", cfg.DNS.FailClosed, fmt.Sprintf("%v", cfg.DNS.FailClosed))
 	return result, nil
-}
-
-func systemNameserver() string {
-	data, err := os.ReadFile("/etc/resolv.conf")
-	if err != nil {
-		return ""
-	}
-	for _, line := range strings.Split(string(data), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) >= 2 && fields[0] == "nameserver" {
-			return fields[1]
-		}
-	}
-	return ""
 }

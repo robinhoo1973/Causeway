@@ -19,9 +19,10 @@ type Paths struct {
 }
 
 func DefaultPaths() Paths {
-	configDir := envOr("CAUSEWAY_CONFIG_DIR", "/etc/causeway")
-	stateDir := envOr("CAUSEWAY_STATE_DIR", "/var/lib/causeway")
-	runtimeDir := envOr("CAUSEWAY_RUNTIME_DIR", "/run/causeway")
+	defaultConfig, defaultState, defaultRuntime := defaultDirs()
+	configDir := envOr("CAUSEWAY_CONFIG_DIR", defaultConfig)
+	stateDir := envOr("CAUSEWAY_STATE_DIR", defaultState)
+	runtimeDir := envOr("CAUSEWAY_RUNTIME_DIR", defaultRuntime)
 	return Paths{
 		ConfigDir:  configDir,
 		StateDir:   stateDir,

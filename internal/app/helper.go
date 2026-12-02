@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/robinhoo1973/causeway/internal/core"
+	"github.com/robinhoo1973/causeway/internal/platform"
 )
 
 type helperRequest struct {
@@ -23,7 +24,7 @@ type helperResponse struct {
 }
 
 func ServeHelper() error {
-	if os.Geteuid() != 0 {
+	if !platform.IsElevated() {
 		return fmt.Errorf("helper requires root")
 	}
 	service := New()

@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -91,10 +89,7 @@ func (s *Service) Status() ServiceStatus {
 		}
 	}
 	mode := s.NetworkMode()
-	services := []platform.ServiceState{
-		platform.SystemctlShow("causeway.service"),
-		platform.SystemctlShow("causewayd.service"),
-	}
+	services := s.serviceStates()
 	return ServiceStatus{
 		Version: appversion.Version, Build: appversion.BuildNumber(),
 		Platform: platform.Label(), Engine: engine, EngineVersion: version,
@@ -310,16 +305,10 @@ func (s *Service) Apply() (ApplyResult, error) {
 	if err != nil {
 		return ApplyResult{}, err
 	}
-	state := platform.SystemctlShow("causeway.service")
-	if state.Load == "loaded" {
-		if err := platform.Systemctl("restart", "causeway.service"); err != nil {
-			return ApplyResult{OK: false, RuntimePath: runtimePath, ConfigPath: s.Store.Paths.ConfigFile(), Message: err.Error()}, err
-		}
+	if err := s.restartDataPlane(); err != nil {
+		return ApplyResult{OK: false, RuntimePath: runtimePath, ConfigPath: s.Store.Paths.ConfigFile(), Message: err.Error()}, err
 	}
-	message := "配置已保存并写入运行文件"
-	if state.Load == "loaded" {
-		message = "配置已保存，causeway.service 已重启"
-	}
+	message := "配置已保存，数据面已更新"
 	if backup != "" {
 		message += "；备份 " + filepath.Base(backup)
 	}
@@ -330,31 +319,21 @@ func (s *Service) Apply() (ApplyResult, error) {
 }
 
 func (s *Service) RestartService(name string) error {
-	if name == "" {
-		name = "causeway.service"
+	if name == "" || name == "causeway.service" {
+		return s.restartDataPlane()
 	}
-	return platform.Systemctl("restart", name)
+	if name == "causewayd.service" {
+		return s.restartDaemon()
+	}
+	return nil
 }
 
 func (s *Service) Logs(lines int) (string, error) {
-	if lines <= 0 {
-		lines = 80
-	}
-	if _, err := exec.LookPath("journalctl"); err != nil {
-		return "", fmt.Errorf("当前平台没有 journalctl")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "journalctl", "-u", "causeway.service", "-n", strconv.Itoa(lines), "--no-pager")
-	out, err := cmd.CombinedOutput()
-	if err != nil && len(out) == 0 {
-		return "", err
-	}
-	return string(out), nil
+	return s.dataPlaneLogs(lines)
 }
 
 func (s *Service) StopService() error {
-	return platform.Systemctl("stop", "causeway.service")
+	return s.stopDataPlane()
 }
 
 func (s *Service) RefreshSources() (string, error) {

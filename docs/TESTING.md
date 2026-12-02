@@ -72,6 +72,17 @@ sudo systemctl stop causeway.service causewayd.service
 sudo systemctl start passwall   # 如果之前关闭了外部代理
 ```
 
+## 跨平台构建检查
+
+Linux 主机上可对非 GUI 包做交叉编译检查：
+
+```bash
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./internal/app ./internal/tui ./internal/webui ./internal/platform ./internal/config ./internal/core ./internal/version
+GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./internal/app ./internal/tui ./internal/webui ./internal/platform ./internal/config ./internal/core ./internal/version
+```
+
+GUI 的 Windows/macOS 构建需要对应平台的 CGO 图形工具链，必须在 Windows/macOS 或 CI runner 上完成。
+
 ## CI
 
 `.github/workflows/ci.yml` 在 push / PR / workflow_dispatch 时执行：

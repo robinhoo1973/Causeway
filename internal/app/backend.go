@@ -2,9 +2,9 @@ package app
 
 import (
 	"fmt"
-	"os"
 
 	"github.com/robinhoo1973/causeway/internal/core"
+	"github.com/robinhoo1973/causeway/internal/platform"
 )
 
 type Backend interface {
@@ -32,7 +32,7 @@ type Backend interface {
 }
 
 func NewBackend() (Backend, error) {
-	if os.Geteuid() == 0 {
+	if platform.IsElevated() {
 		return New(), nil
 	}
 	return NewRemote()

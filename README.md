@@ -128,11 +128,11 @@ TUI 使用 `1-7` 切换页面，`r` 刷新，`t` 测试，`a` 应用，`m` 切�
 
 | 平台 | 当前状态 |
 |---|---|
-| Linux | GUI / TUI / Web 和 sing-box 数据面可用 |
-| Windows | 尚未支持；没有可用的 TUN、系统代理、服务管理、DNS 接管适配，未提供安装包 |
-| macOS | 尚未支持；没有可用的 TUN、系统代理、服务管理、DNS 接管适配，未提供安装包 |
+| Linux | GUI / TUI / Web 和 sing-box 数据面可用，已完成端到端验证 |
+| Windows | GUI / TUI / Web 和进程化 sing-box 数据面适配，需要管理员/UAC；尚未提供签名安装包 |
+| macOS | GUI / TUI / Web 和进程化 sing-box 数据面适配，需要 sudo 授权；尚未提供签名应用包 |
 
-Windows/macOS 的界面和配置模型是按跨平台目标组织的，但目前不能当作实际可用的代理客户端，也没有经过发布验证。当前可直接使用的数据面只有 Linux。
+Windows/macOS 使用 sing-box TUN，首次启动需要管理员权限。平台细节、构建方式和真机验收步骤见 [平台支持](docs/PLATFORMS.md)。
 
 sing-box 1.14 已移除 ShadowsocksR，因此不支持 `ssr://` 链接。
 
@@ -141,6 +141,7 @@ sing-box 1.14 已移除 ShadowsocksR，因此不支持 `ssr://` 链接。
 - [安装、升级与卸载](docs/INSTALL.md)
 - [配置参考](docs/CONFIGURATION.md)
 - [架构与权限模型](docs/ARCHITECTURE.md)
+- [平台支持](docs/PLATFORMS.md)
 - [版本与发布](docs/VERSIONING.md)
 - [测试与验证](docs/TESTING.md)
 - [安全说明](SECURITY.md)
