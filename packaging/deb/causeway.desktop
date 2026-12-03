@@ -5,4 +5,4 @@ Comment=Network path console
 Exec=causeway-gui
 Terminal=false
 Categories=Network;
-Icon=network-wired
+Icon=causeway

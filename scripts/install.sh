@@ -35,6 +35,10 @@ echo "== systemd =="
 install -Dm0644 packaging/systemd/causeway.service /etc/systemd/system/causeway.service
 install -Dm0644 packaging/systemd/causewayd.service /etc/systemd/system/causewayd.service
 install -Dm0644 packaging/deb/causeway.desktop /usr/share/applications/causeway.desktop
+for size in 16 24 32 48 64 128 256 512; do
+  install -Dm0644 "packaging/icons/causeway-${size}.png" "/usr/share/icons/hicolor/${size}x${size}/apps/causeway.png"
+done
+install -Dm0644 packaging/icons/causeway.svg /usr/share/icons/hicolor/scalable/apps/causeway.svg
 systemctl daemon-reload
 systemctl enable causeway.service causewayd.service
 

@@ -91,11 +91,19 @@ int ink_strip_native_titlebar(unsigned long win) {
     return 1;
 }
 
-void ink_window_minimize(void) {
-    if (ink_dpy && ink_win) {
-        XIconifyWindow(ink_dpy, ink_win, DefaultScreen(ink_dpy));
-        XFlush(ink_dpy);
-    }
+int ink_window_minimize(void) {
+    if (!ink_dpy || !ink_win) return 0;
+    XIconifyWindow(ink_dpy, ink_win, DefaultScreen(ink_dpy));
+    XFlush(ink_dpy);
+    return 1;
+}
+
+void ink_window_restore(void) {
+    if (!ink_dpy || !ink_win) return;
+    XMapRaised(ink_dpy, ink_win);
+    Atom active = XInternAtom(ink_dpy, "_NET_ACTIVE_WINDOW", False);
+    ink_send_message(ink_dpy, ink_win, active, 1, CurrentTime, 0, 0, 0);
+    XFlush(ink_dpy);
 }
 
 void ink_window_toggle_maximize(void) {
@@ -226,7 +234,8 @@ func stripNativeTitlebar(handle uintptr) bool {
 
 func applyWindowsTitleBar(string, bool) {}
 
-func windowMinimize()                { C.ink_window_minimize() }
+func windowMinimize() bool           { return C.ink_window_minimize() != 0 }
+func windowRestore()                 { C.ink_window_restore() }
 func windowToggleMaximize()          { C.ink_window_toggle_maximize() }
 func windowClose()                   { C.ink_window_close() }
 func windowStartMove() bool          { return C.ink_window_start_move() != 0 }

@@ -42,12 +42,7 @@ func titlebarMode() string {
 }
 
 func (ui *App) buildCustomTitlebar() fyne.CanvasObject {
-	iconRect := canvas.NewRectangle(colorAccentDim)
-	iconRect.CornerRadius = 5
-	iconRect.StrokeColor = colorAccent
-	iconRect.StrokeWidth = 1
-	icon := container.NewGridWrap(fyne.NewSize(22, 22),
-		container.NewStack(iconRect, container.NewPadded(widget.NewIcon(theme.ComputerIcon()))))
+	icon := logoImage(22)
 	title := widget.NewLabelWithStyle("Causeway", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	titleBox := container.NewVBox(title)
 	if versionText := ui.versionLabel(); versionText != "" {
@@ -69,7 +64,7 @@ func (ui *App) buildCustomTitlebar() fyne.CanvasObject {
 		chip(adminLabel, "direct"),
 	)
 
-	minBtn := newTitleControl(theme.WindowMinimizeIcon(), windowMinimize)
+	minBtn := newTitleControl(theme.WindowMinimizeIcon(), func() { windowMinimize() })
 	ui.maxBtn = widget.NewButtonWithIcon("", theme.WindowMaximizeIcon(), ui.toggleMaximize)
 	ui.maxBtn.Importance = widget.LowImportance
 	maxBtn := container.NewGridWrap(fyne.NewSize(42, 38), ui.maxBtn)
@@ -148,7 +143,7 @@ func (ui *App) tryCustomTitlebar() {
 }
 
 func (ui *App) requestClose() {
-	ui.win.Close()
+	ui.hideToTray()
 }
 
 // titleDragSurface fills the non-interactive part of the custom titlebar.

@@ -22,6 +22,10 @@ ln -s causeway "$PKG/usr/bin/causeway-askpass"
 install -Dm0644 packaging/deb/causeway.service "$PKG/usr/lib/systemd/system/causeway.service"
 install -Dm0644 packaging/deb/causewayd.service "$PKG/usr/lib/systemd/system/causewayd.service"
 install -Dm0644 packaging/deb/causeway.desktop "$PKG/usr/share/applications/causeway.desktop"
+for size in 16 24 32 48 64 128 256 512; do
+  install -Dm0644 "packaging/icons/causeway-${size}.png" "$PKG/usr/share/icons/hicolor/${size}x${size}/apps/causeway.png"
+done
+install -Dm0644 packaging/icons/causeway.svg "$PKG/usr/share/icons/hicolor/scalable/apps/causeway.svg"
 install -Dm0644 README.md "$PKG/usr/share/doc/causeway/README.md"
 install -Dm0644 NOTICE.md "$PKG/usr/share/doc/causeway/NOTICE.md"
 install -Dm0644 LICENSE "$PKG/usr/share/doc/causeway/copyright"

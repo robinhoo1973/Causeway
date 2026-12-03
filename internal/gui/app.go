@@ -11,6 +11,7 @@ import (
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
@@ -54,7 +55,9 @@ func Run() error {
 	prepareLinuxTitlebar()
 	a := fyneapp.NewWithID("io.github.robinhoo1973.causeway")
 	a.Settings().SetTheme(causewayTheme{})
+	a.SetIcon(causewayIcon)
 	win := a.NewWindow("Causeway — 网络通路控制台")
+	win.SetIcon(causewayIcon)
 	backend, err := svcapp.NewBackend()
 	if err != nil {
 		return err
@@ -94,8 +97,36 @@ func Run() error {
 		}
 	})
 	a.Lifecycle().SetOnStarted(func() { ui.tryCustomTitlebar() })
+	ui.setupTray()
 	win.ShowAndRun()
 	return nil
+}
+
+func (ui *App) setupTray() {
+	desk, ok := ui.fyneApp.(desktop.App)
+	if !ok {
+		return
+	}
+	show := fyne.NewMenuItem("显示主界面", func() {
+		ui.win.Show()
+		windowRestore()
+		ui.win.RequestFocus()
+	})
+	quit := fyne.NewMenuItem("退出 Causeway", func() {
+		fyne.Do(func() { ui.fyneApp.Quit() })
+	})
+	quit.IsQuit = true
+	desk.SetSystemTrayMenu(fyne.NewMenu("Causeway", show, fyne.NewMenuItemSeparator(), quit))
+	desk.SetSystemTrayIcon(causewayIcon)
+	desk.SetSystemTrayWindow(ui.win)
+	ui.win.SetCloseIntercept(func() { ui.hideToTray() })
+}
+
+func (ui *App) hideToTray() {
+	if runtime.GOOS == "linux" && x11Available() && windowMinimize() {
+		return
+	}
+	ui.win.Hide()
 }
 
 func (ui *App) buildRoot() fyne.CanvasObject {
@@ -114,11 +145,7 @@ func (ui *App) buildRoot() fyne.CanvasObject {
 }
 
 func (ui *App) buildTitlebar() fyne.CanvasObject {
-	iconRect := canvas.NewRectangle(colorAccentDim)
-	iconRect.CornerRadius = 6
-	iconRect.StrokeColor = colorAccent
-	iconRect.StrokeWidth = 1
-	icon := container.NewGridWrap(fyne.NewSize(28, 28), container.NewStack(iconRect, container.NewPadded(widget.NewIcon(theme.ComputerIcon()))))
+	icon := logoImage(28)
 	name := canvas.NewText("Causeway", colorText)
 	name.TextSize = 15
 	name.TextStyle = fyne.TextStyle{Bold: true}
@@ -143,7 +170,7 @@ func (ui *App) buildTitlebar() fyne.CanvasObject {
 		ui.win.SetFullScreen(!ui.win.FullScreen())
 	})
 	fullscreen.Importance = widget.LowImportance
-	closeBtn := widget.NewButton("✕", func() { ui.win.Close() })
+	closeBtn := widget.NewButton("✕", func() { ui.hideToTray() })
 	closeBtn.Importance = widget.LowImportance
 	right := container.NewHBox(chips, fullscreen, closeBtn)
 	bar := container.NewBorder(nil, nil, left, right)
@@ -168,9 +195,10 @@ func (ui *App) buildSidebar() fyne.CanvasObject {
 	host := canvas.NewText("localhost · "+ui.status.Platform, colorMuted)
 	host.TextSize = 12
 	host.FontSource = cjkFont
+	brandBlock := container.NewHBox(logoImage(36), container.NewVBox(brand, subtitle))
 	header := container.NewBorder(nil, nil,
 		hSpace(18), hSpace(18),
-		container.NewVBox(brand, subtitle, vSpace(14), section, host),
+		container.NewVBox(brandBlock, vSpace(14), section, host),
 	)
 
 	items := []struct {
@@ -226,7 +254,9 @@ func (ui *App) buildStatusbar() fyne.CanvasObject {
 		statusText += " · " + versionText
 	}
 	left := muted(statusText)
-	right := muted("配置 " + ui.status.ConfigPath)
+	quit := widget.NewButton("退出", func() { ui.fyneApp.Quit() })
+	quit.Importance = widget.LowImportance
+	right := container.NewHBox(muted("配置 "+ui.status.ConfigPath), quit)
 	bar := container.NewBorder(nil, nil, left, right)
 	bg := canvas.NewRectangle(colorPanel2)
 	return container.NewStack(bg, container.NewPadded(bar))
