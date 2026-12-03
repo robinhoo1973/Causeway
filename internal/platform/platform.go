@@ -1,11 +1,9 @@
 package platform
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -102,40 +100,4 @@ func Systemctl(action, service string) error {
 		return fmt.Errorf("systemctl %s %s: %s", action, service, strings.TrimSpace(string(out)))
 	}
 	return nil
-}
-
-func RunCheck(engine, configPath string) (string, error) {
-	if !HasCommand(engine) {
-		return "", fmt.Errorf("%s is not installed", engine)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	var cmd *exec.Cmd
-	cmd = exec.CommandContext(ctx, engine, "check", "-c", configPath)
-	var buf bytes.Buffer
-	cmd.Stdout = &buf
-	cmd.Stderr = &buf
-	if err := cmd.Run(); err != nil {
-		return strings.TrimSpace(buf.String()), fmt.Errorf("%s check failed: %w", engine, err)
-	}
-	return strings.TrimSpace(buf.String()), nil
-}
-
-func DetectEngine(preferred string) string {
-	if preferred != "" && HasCommand(preferred) {
-		return preferred
-	}
-	candidates := append([]string{os.Getenv("CAUSEWAY_SINGBOX")}, extraEnginePaths()...)
-	for _, candidate := range candidates {
-		if candidate == "" {
-			continue
-		}
-		if info, err := os.Stat(candidate); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
-			return candidate
-		}
-	}
-	if HasCommand("sing-box") {
-		return "sing-box"
-	}
-	return ""
 }

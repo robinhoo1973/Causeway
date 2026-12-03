@@ -1,5 +1,5 @@
 [Unit]
-Description=Causeway data plane (sing-box)
+Description=Causeway data plane (embedded sing-box)
 Wants=network-online.target
 After=network-online.target
 
@@ -14,7 +14,7 @@ StateDirectoryMode=0750
 ConfigurationDirectory=causeway
 ConfigurationDirectoryMode=0700
 ExecStartPre=/usr/local/bin/causeway runtime
-ExecStart=/usr/bin/sing-box -D /var/lib/causeway -c /run/causeway/config.json run
+ExecStart=/usr/local/bin/causeway dataplane
 Restart=on-failure
 RestartSec=5s
 LimitNOFILE=65535

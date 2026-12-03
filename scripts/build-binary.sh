@@ -12,7 +12,7 @@ if [[ -z "${BUILD_ID:-}" ]]; then
 fi
 OUT="${1:-dist/causeway}"
 mkdir -p "$(dirname "$OUT")"
-GOTOOLCHAIN=local go build -trimpath \
+GOTOOLCHAIN="${GOTOOLCHAIN:-auto}" go build -trimpath -tags "with_utls,with_quic,with_gvisor" \
   -ldflags "-X github.com/robinhoo1973/causeway/internal/version.Version=${VERSION} -X github.com/robinhoo1973/causeway/internal/version.Build=${BUILD_ID}" \
   -o "$OUT" ./cmd/causeway
 printf 'built %s\nversion %s\nbuild %s\n' "$OUT" "$VERSION" "$BUILD_ID"

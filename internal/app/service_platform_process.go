@@ -72,9 +72,9 @@ func (s *Service) restartDataPlane() error {
 }
 
 func (s *Service) startDataPlane() error {
-	engine := platform.DetectEngine("")
-	if engine == "" {
-		return fmt.Errorf("未找到 sing-box")
+	exe, err := os.Executable()
+	if err != nil {
+		return err
 	}
 	runtimePath := s.Store.Paths.Runtime("config.json")
 	if _, err := os.Stat(runtimePath); err != nil {
@@ -88,7 +88,7 @@ func (s *Service) startDataPlane() error {
 		return err
 	}
 	defer logFile.Close()
-	cmd := exec.Command(engine, "-D", s.Store.Paths.StateDir, "-c", runtimePath, "run")
+	cmd := exec.Command(exe, "dataplane")
 	cmd.Dir = s.Store.Paths.StateDir
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile

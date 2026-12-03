@@ -1,6 +1,6 @@
 # 架构与权限模型
 
-Causeway 由一个 Go 应用二进制、一个外部 `sing-box` 数据面、两个 systemd 单元和若干本地配置/状态文件组成。
+Causeway 由一个 Go 应用二进制（内含 sing-box 数据面）、两个 systemd 单元和若干本地配置/状态文件组成。
 
 ## 组件
 
@@ -12,6 +12,7 @@ cmd/causeway
   └─ askpass                sudo -A 密码窗口
 
 internal/core               配置模型、URL 解析、sing-box 配置生成
+internal/dataplane          内嵌 sing-box 启动、检查与 Geo 数据导出
 internal/app                Service、Backend、Remote、数据源、DNS、网络探测
 internal/gui                Fyne 桌面界面
 internal/tui                Bubble Tea 终端界面
@@ -38,7 +39,7 @@ curl/日志/配置中不会记录 askpass 密码。sudo 免密时不会弹出 as
 
 ```
 /usr/bin/causeway runtime
-/usr/lib/causeway/bin/sing-box -D /var/lib/causeway -c /run/causeway/config.json run
+/usr/bin/causeway dataplane
 ```
 
 运行配置包含：
@@ -92,11 +93,11 @@ Linux 读取默认路由、网卡 MAC，生成 SHA256 指纹，写入 `/var/lib/
 
 ## Windows / macOS 数据面
 
-Windows 与 macOS 没有 systemd。helper/管理员进程启动 `sing-box` 子进程，PID 与日志写入状态目录；`Apply` 启动/重启子进程和 `causewayd`，停止操作杀掉两个 PID。DNS 备份分别使用 `networksetup` 与 PowerShell `Get-DnsClientServerAddress`；网络指纹使用 `route`/`ifconfig` 与 `route print`/`getmac`。
+Windows 与 macOS 没有 systemd。helper/管理员进程启动 `causeway dataplane` 子进程，PID 与日志写入状态目录；`Apply` 启动/重启子进程和 `causewayd`，停止操作杀掉两个 PID。DNS 备份分别使用 `networksetup` 与 PowerShell `Get-DnsClientServerAddress`；网络指纹使用 `route`/`ifconfig` 与 `route print`/`getmac`。
 
 ## 失败处理
 
 - 配置原子写入：临时文件 + fsync/rename。
 - 节点/源更新失败保留旧配置与旧规则。
-- `sing-box check` 在 Apply 前验证运行配置。
+- 内嵌 sing-box 的配置解析与构造在 Apply 前验证运行配置。
 - 服务失败可通过 `journalctl -u causeway.service` 与诊断页查看现场。

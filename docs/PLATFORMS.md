@@ -4,18 +4,18 @@
 
 | 平台 | 界面 | 数据面 | 权限 |
 |---|---|---|---|
-| Linux | GUI / TUI / Web | systemd + sing-box TUN | 普通用户 + sudo askpass |
-| Windows | GUI / TUI / Web | 进程管理 + sing-box TUN | UAC 提权 |
-| macOS | GUI / TUI / Web | 进程管理 + sing-box TUN | 普通用户 + sudo askpass |
+| Linux | GUI / TUI / Web | systemd + 内嵌 sing-box TUN | 普通用户 + sudo askpass |
+| Windows | GUI / TUI / Web | 进程管理 + 内嵌 sing-box TUN | UAC 提权 |
+| macOS | GUI / TUI / Web | 进程管理 + 内嵌 sing-box TUN | 普通用户 + sudo askpass |
 
 Linux 已做完整端到端测试；Windows/macOS 适配层已加入，非 GUI 包通过交叉编译检查，GUI 需要对应平台 CGO 工具链。`.github/workflows/platform-build.yml` 会在 macOS/Windows runner 上构建原生二进制；当前开发主机不是 Windows/macOS，仍需在对应系统做真机连通性验收。
 
 ## Windows
 
 - 启动 GUI/TUI/Web/写命令时，如果进程不是管理员，使用 UAC 重新启动自身。
-- `sing-box.exe` 由进程管理器启动，运行日志在状态目录的 `dataplane.log`。
+- 数据面由同一个 `causeway.exe dataplane` 子进程启动，运行日志在状态目录的 `dataplane.log`。
 - 路径：`%ProgramData%\Causeway\config|state|run`。
-- TUN 需要 `wintun.dll`，应与 `sing-box.exe` 放在同一目录；缺失时数据面启动失败，日志会给出原因。
+- TUN 所需的 wintun 驱动已嵌入二进制，不需要额外的 `wintun.dll`。
 - 当前不提供签名安装包；可以从源码构建：
 
 ```powershell
@@ -24,17 +24,17 @@ $env:CGO_ENABLED = "1"
 scripts\build-windows.ps1 -Out dist\causeway.exe
 ```
 
-Windows 下建议使用官方 sing-box Windows zip 中的 `sing-box.exe` 和 `wintun.dll`，或把 `CAUSEWAY_SINGBOX` 指向可用的 sing-box。
+Windows 发布物只有一个 `causeway.exe`；TUN 驱动由 sing-tun 内置的 wintun 加载器提供。
 
 ## macOS
 
 - 普通用户启动界面；系统写操作通过 `sudo -A` 和 `causeway-askpass` 请求授权。
-- `sing-box` 由 root helper 启动，日志在 `/usr/local/var/lib/causeway/dataplane.log`。
+- 数据面由 root helper 启动同一个 `causeway dataplane` 子进程，日志在 `/usr/local/var/lib/causeway/dataplane.log`。
 - 路径：
   - 配置：`/usr/local/etc/causeway/`
   - 状态：`/usr/local/var/lib/causeway/`
   - 运行配置：`/var/run/causeway/`
-- TUN 使用 utun，需要 root；sing-box 可从 Homebrew 或官方 macOS 包安装。
+- TUN 使用 utun，需要 root；不需要单独安装 sing-box。
 - 当前不提供签名 `.app` / DMG；构建：
 
 ```bash

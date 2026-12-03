@@ -2,7 +2,7 @@
 
 Causeway 是一个面向桌面和小型网络环境的网络通路控制台：把节点、分流、DNS、规则源和不同网络场景统一到一个界面里，减少手工维护多套代理配置的成本。
 
-它提供桌面 GUI、终端 TUI 和浏览器控制台三种入口；Linux 上由本机 `sing-box` 执行数据面。
+它提供桌面 GUI、终端 TUI 和浏览器控制台三种入口；sing-box 数据面以 Go 库形式内置，部署时只有一个 `causeway` 二进制。
 
 ![Causeway 总览](docs/images/gui-overview.png)
 
@@ -81,7 +81,7 @@ Causeway 会记录网络指纹。再次回到同一网络时，自动套用对�
 Debian / arm64 安装包：
 
 ```bash
-sudo dpkg -i causeway_0.1.0_arm64.deb
+sudo dpkg -i causeway_0.2.0_arm64.deb
 ```
 
 首次配置：
@@ -128,11 +128,11 @@ TUI 使用 `1-7` 切换页面，`r` 刷新，`t` 测试，`a` 应用，`m` 切�
 
 | 平台 | 当前状态 |
 |---|---|
-| Linux | GUI / TUI / Web 和 sing-box 数据面可用，已完成端到端验证 |
-| Windows | GUI / TUI / Web 和进程化 sing-box 数据面适配，需要管理员/UAC；尚未提供签名安装包 |
-| macOS | GUI / TUI / Web 和进程化 sing-box 数据面适配，需要 sudo 授权；尚未提供签名应用包 |
+| Linux | GUI / TUI / Web 和单二进制内嵌数据面可用，已完成端到端验证 |
+| Windows | GUI / TUI / Web 和单二进制内嵌数据面适配，需要管理员/UAC；尚未提供签名安装包 |
+| macOS | GUI / TUI / Web 和单二进制内嵌数据面适配，需要 sudo 授权；尚未提供签名应用包 |
 
-Windows/macOS 使用 sing-box TUN，首次启动需要管理员权限。平台细节、构建方式和真机验收步骤见 [平台支持](docs/PLATFORMS.md)。
+Windows/macOS 使用内嵌 sing-box TUN，首次启动需要管理员权限；发布物均为单个可执行文件。平台细节、构建方式和真机验收步骤见 [平台支持](docs/PLATFORMS.md)。
 
 sing-box 1.14 已移除 ShadowsocksR，因此不支持 `ssr://` 链接。
 
@@ -149,4 +149,4 @@ sing-box 1.14 已移除 ShadowsocksR，因此不支持 `ssr://` 链接。
 
 ## License
 
-MIT，见 [LICENSE](LICENSE)。
+GPL-3.0，见 [LICENSE](LICENSE)。sing-box 以 Go 库形式内嵌，许可与署名见 [NOTICE.md](NOTICE.md)。

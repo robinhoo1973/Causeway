@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.2.0 - 2026-12-03
+
+单二进制版本。
+
+### 数据面
+- sing-box 1.14.6 改为 Go 库内嵌，编译进 `causeway`，部署不再需要第二个引擎二进制。
+- 新增 `causeway dataplane` 子命令；Linux systemd、Windows/macOS 进程管理统一启动该子命令。
+- 构建启用 `with_utls,with_quic,with_gvisor`，覆盖 VLESS Vision、Hysteria2/TUIC 和 gVisor TUN。
+- GeoIP/GeoSite 转换改为进程内实现，不再调用外部 `sing-box export`。
+- 内嵌 sing-box 的 `/run/causeway/config.json` 检查、Apply 前校验和运行日志保持原行为。
+
+### 许可
+- 项目许可由 MIT 改为 GPL-3.0。
+- 增加内嵌 sing-box 的版权、许可来源和名称/关联限制说明。
+
+### 打包与构建
+- arm64 deb 只包含一个数据面可执行文件，删除 `/usr/lib/causeway/bin/sing-box`。
+- systemd `ExecStart` 改为 `/usr/bin/causeway dataplane`。
+- Windows TUN 使用 sing-tun 内置 wintun 加载器，不再要求外置 `wintun.dll`。
+- 构建脚本改用 Go 1.26 工具链，并为三个平台统一附加内嵌引擎构建标签。
+
 ## 0.1.0 - 2026-12-02
 
 首个可运行版本。

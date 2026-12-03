@@ -20,9 +20,17 @@ limitations under the License.
 
 ## sing-box
 
-Causeway invokes the system `sing-box` binary as a separate process.
-It is not linked into the Causeway binary. See the sing-box project for
-its license and source distribution terms.
+Causeway embeds sing-box v1.14.6 as a Go library and links it into the
+`causeway` binary.
+
+Copyright (C) 2022 by nekohasekai <contact-sagernet@sekai.icu>
+
+Licensed under the GNU General Public License, version 3 or later. The full
+text is in `LICENSE`. Source code: https://github.com/SagerNet/sing-box
+
+In addition, no derivative work may use the name or imply association with
+this application without prior consent. Causeway is an independent project
+and is not affiliated with or endorsed by the sing-box project.
 
 ## Site icons
 

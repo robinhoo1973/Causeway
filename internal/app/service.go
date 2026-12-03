@@ -12,6 +12,7 @@ import (
 
 	"github.com/robinhoo1973/causeway/internal/config"
 	"github.com/robinhoo1973/causeway/internal/core"
+	"github.com/robinhoo1973/causeway/internal/dataplane"
 	"github.com/robinhoo1973/causeway/internal/platform"
 	appversion "github.com/robinhoo1973/causeway/internal/version"
 )
@@ -80,14 +81,8 @@ func (s *Service) Config() *core.Config {
 
 func (s *Service) Status() ServiceStatus {
 	cfg := s.Config()
-	engine := platform.DetectEngine("")
-	version := ""
-	if engine != "" {
-		version = platform.CommandVersion(engine, "version")
-		if version == "" {
-			version = platform.CommandVersion(engine, "-v")
-		}
-	}
+	engine := "embedded sing-box"
+	version := "sing-box " + dataplane.EmbeddedVersion
 	mode := s.NetworkMode()
 	services := s.serviceStates()
 	return ServiceStatus{
@@ -274,16 +269,10 @@ func (s *Service) TestNode() (CheckResult, error) {
 	if err := config.AtomicWrite(path, append(data, '\n'), 0o600); err != nil {
 		return CheckResult{}, err
 	}
-	engine := platform.DetectEngine("")
-	if engine == "" {
-		return CheckResult{OK: false, Engine: "", Output: "未安装 sing-box", ConfigPath: path}, nil
+	if err := dataplane.Check(path); err != nil {
+		return CheckResult{OK: false, Engine: "embedded", Output: err.Error(), ConfigPath: path}, nil
 	}
-	output, err := platform.RunCheck(engine, path)
-	result := CheckResult{OK: err == nil, Engine: engine, Output: output, ConfigPath: path}
-	if err != nil && output == "" {
-		result.Output = err.Error()
-	}
-	return result, nil
+	return CheckResult{OK: true, Engine: "embedded sing-box " + dataplane.EmbeddedVersion, ConfigPath: path}, nil
 }
 
 type ApplyResult struct {

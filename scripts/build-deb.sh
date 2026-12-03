@@ -7,13 +7,11 @@ cd "$ROOT_DIR"
 VERSION="${VERSION:-$(tr -d '[:space:]' < version.txt)}"
 
 APP_BIN="dist/causeway-${ARCH}"
-SINGBOX_BIN="${2:-/tmp/sing-box-arm64/sing-box}"
 if [[ "$ARCH" != "arm64" ]]; then
   echo "only arm64 packaging is wired" >&2
   exit 2
 fi
 [[ -x "$APP_BIN" ]] || { echo "missing $APP_BIN" >&2; exit 1; }
-[[ -x "$SINGBOX_BIN" ]] || { echo "missing $SINGBOX_BIN" >&2; exit 1; }
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -21,13 +19,12 @@ PKG="$WORK/causeway"
 install -Dm0755 "$APP_BIN" "$PKG/usr/bin/causeway"
 install -Dm0755 packaging/deb/causeway-gui "$PKG/usr/bin/causeway-gui"
 ln -s causeway "$PKG/usr/bin/causeway-askpass"
-install -Dm0755 "$SINGBOX_BIN" "$PKG/usr/lib/causeway/bin/sing-box"
 install -Dm0644 packaging/deb/causeway.service "$PKG/usr/lib/systemd/system/causeway.service"
 install -Dm0644 packaging/deb/causewayd.service "$PKG/usr/lib/systemd/system/causewayd.service"
 install -Dm0644 packaging/deb/causeway.desktop "$PKG/usr/share/applications/causeway.desktop"
 install -Dm0644 README.md "$PKG/usr/share/doc/causeway/README.md"
 install -Dm0644 NOTICE.md "$PKG/usr/share/doc/causeway/NOTICE.md"
-install -Dm0644 packaging/sing-box-LICENSE "$PKG/usr/share/doc/causeway/sing-box-LICENSE"
+install -Dm0644 LICENSE "$PKG/usr/share/doc/causeway/copyright"
 install -d "$PKG/DEBIAN"
 install -m0755 packaging/deb/postinst "$PKG/DEBIAN/postinst"
 install -m0755 packaging/deb/prerm "$PKG/DEBIAN/prerm"
@@ -49,7 +46,7 @@ Description: Cross-platform network path console
  rule sources, DNS takeover and company/home/hotel/unknown network policies.
  It provides a Fyne desktop GUI and a Bubble Tea TUI in one binary.
  .
- The arm64 package bundles sing-box 1.14.6 as the data plane.
+ sing-box 1.14.6 is embedded in the causeway binary; no separate engine is required.
 CONTROL
 mkdir -p dist
 dpkg-deb --root-owner-group --build "$PKG" "dist/causeway_${VERSION}_${ARCH}.deb"

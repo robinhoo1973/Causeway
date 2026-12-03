@@ -142,7 +142,7 @@ sudo causeway test
 | `CAUSEWAY_CONFIG_DIR` | 配置目录，默认 `/etc/causeway` |
 | `CAUSEWAY_STATE_DIR` | 状态目录，默认 `/var/lib/causeway` |
 | `CAUSEWAY_RUNTIME_DIR` | 运行目录，默认 `/run/causeway` |
-| `CAUSEWAY_SINGBOX` | 指定 sing-box 可执行文件 |
+
 | `CAUSEWAY_HELPER_CMD` | 测试/开发时覆盖特权 helper 命令，如 `sudo -n` |
 | `CAUSEWAY_TITLEBAR` | `native` / `custom` |
 | `CAUSEWAY_NATIVE_TITLEBAR` | `1` 强制原生标题栏 |

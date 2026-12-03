@@ -12,17 +12,15 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
 
-	"github.com/robinhoo1973/causeway/internal/platform"
-
 	"github.com/robinhoo1973/causeway/internal/config"
 	"github.com/robinhoo1973/causeway/internal/core"
+	"github.com/robinhoo1973/causeway/internal/dataplane"
 )
 
 const maxSourceBytes = 64 << 20
@@ -174,12 +172,6 @@ func markSourceFailures(sources []*core.Source, err error) {
 }
 
 func (s *Service) updateGeoCategory(ctx context.Context, client *http.Client, stateDir string, category core.SourceCategory, sources []*core.Source) (changed, unchanged, failed, standby int, err error) {
-	engine := platform.DetectEngine("")
-	if engine == "" {
-		err = fmt.Errorf("未找到 sing-box，无法转换 Geo 数据")
-		markSourceFailures(sources, err)
-		return 0, 0, len(sources), 0, err
-	}
 	geoDir := filepath.Join(stateDir, "geo")
 	ruleDir := filepath.Join(stateDir, "rulesets")
 	if mkErr := os.MkdirAll(geoDir, 0o750); mkErr != nil {
@@ -219,7 +211,7 @@ func (s *Service) updateGeoCategory(ctx context.Context, client *http.Client, st
 			failed++
 			continue
 		}
-		count, exportErr := exportGeoRules(ctx, engine, category, dbPath, ruleDir)
+		count, exportErr := exportGeoRules(category, dbPath, ruleDir)
 		if exportErr != nil {
 			source.Status = "failed"
 			source.Error = exportErr.Error()
@@ -266,7 +258,7 @@ func geoExports(category core.SourceCategory) []geoExport {
 	return []geoExport{{"geoip", "cn", "geoip-cn.json"}}
 }
 
-func exportGeoRules(ctx context.Context, engine string, category core.SourceCategory, dbPath, ruleDir string) (int64, error) {
+func exportGeoRules(category core.SourceCategory, dbPath, ruleDir string) (int64, error) {
 	tmpDir, err := os.MkdirTemp(ruleDir, ".geo-export-")
 	if err != nil {
 		return 0, err
@@ -276,11 +268,16 @@ func exportGeoRules(ctx context.Context, engine string, category core.SourceCate
 	var count int64
 	for _, item := range exports {
 		tmpOutput := filepath.Join(tmpDir, item.output)
-		cmd := exec.CommandContext(ctx, engine, item.kind, "export", item.category, "-f", dbPath, "-o", tmpOutput)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			return 0, fmt.Errorf("转换 %s 失败: %s", item.category, strings.TrimSpace(string(out)))
+		var converted int64
+		if item.kind == "geosite" {
+			converted, err = dataplane.ExportGeoSite(dbPath, item.category, tmpOutput)
+		} else {
+			converted, err = dataplane.ExportGeoIP(dbPath, item.category, tmpOutput)
 		}
-		count += countRuleSet(tmpOutput)
+		if err != nil {
+			return 0, fmt.Errorf("转换 %s 失败: %w", item.category, err)
+		}
+		count += converted
 	}
 	for _, item := range exports {
 		if err := os.Rename(filepath.Join(tmpDir, item.output), filepath.Join(ruleDir, item.output)); err != nil {
@@ -313,26 +310,6 @@ func sourceHTTPClient(up core.Upstream, useProxy bool) *http.Client {
 			return nil
 		},
 	}
-}
-
-func countRuleSet(path string) int64 {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return 0
-	}
-	var payload struct {
-		Rules []map[string][]string `json:"rules"`
-	}
-	if json.Unmarshal(data, &payload) != nil {
-		return 0
-	}
-	var count int64
-	for _, rule := range payload.Rules {
-		for _, values := range rule {
-			count += int64(len(values))
-		}
-	}
-	return count
 }
 
 func fetch(ctx context.Context, client *http.Client, rawURL string) ([]byte, error) {

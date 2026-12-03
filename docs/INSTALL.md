@@ -7,16 +7,16 @@
 ```bash
 sudo apt update
 sudo apt install -y git curl ca-certificates \
-  golang-1.24-go gcc pkg-config \
+  golang-1.26-go gcc pkg-config \
   libgl1-mesa-dev libx11-dev libxcursor-dev libxrandr-dev \
   libxinerama-dev libxi-dev libxkbcommon-dev libxxf86vm-dev
 ```
 
-Go 1.24.4 或兼容版本。`GOTOOLCHAIN=local` 用于禁止自动切换工具链。
+Go 1.26 或兼容版本。`scripts/build-binary.sh` 默认使用 `GOTOOLCHAIN=auto`，需要时会自动下载匹配工具链。
 
 ### 运行依赖
 
-- `sing-box` 1.14.x（arm64 deb 已内置）
+- sing-box 1.14.6 已编译进 `causeway`，不需要单独安装
 - `systemd`
 - `sudo` 或 `pkexec`
 - 桌面运行需要 X11/Wayland 图形会话；TUN 需要 root 和 `/dev/net/tun`
@@ -25,23 +25,24 @@ Go 1.24.4 或兼容版本。`GOTOOLCHAIN=local` 用于禁止自动切换工具�
 
 ```bash
 scripts/build-binary.sh dist/causeway
-GOTOOLCHAIN=local go test ./...
+go test ./...
 ```
 
 `version.txt` 保存版本号；`scripts/build-binary.sh` 读取它并注入 `BUILD_ID`（默认 `YYYYMMDD-短提交SHA`）。可在 GUI/TUI/Web 标题区和 `causeway version` 查看。
 
 ### arm64 deb
 
-先在目标架构准备 sing-box：
+在 arm64 主机（或带完整 arm64 GUI 库的构建容器）中执行：
 
 ```bash
-scripts/build-deb.sh arm64 /path/to/sing-box-arm64
+CGO_ENABLED=1 scripts/build-binary.sh dist/causeway-arm64
+scripts/build-deb.sh arm64
 ```
 
 产物：
 
 ```
-dist/causeway_0.1.0_arm64.deb
+dist/causeway_0.2.0_arm64.deb
 ```
 
 包内文件：
@@ -49,7 +50,6 @@ dist/causeway_0.1.0_arm64.deb
 - `/usr/bin/causeway`
 - `/usr/bin/causeway-gui`
 - `/usr/bin/causeway-askpass -> causeway`
-- `/usr/lib/causeway/bin/sing-box`
 - `/usr/lib/systemd/system/causeway.service`
 - `/usr/lib/systemd/system/causewayd.service`
 - `/usr/share/applications/causeway.desktop`
@@ -57,7 +57,7 @@ dist/causeway_0.1.0_arm64.deb
 ## 安装
 
 ```bash
-sudo dpkg -i dist/causeway_0.1.0_arm64.deb
+sudo dpkg -i dist/causeway_0.2.0_arm64.deb
 ```
 
 首次配置：
@@ -135,5 +135,6 @@ sudo causeway runtime
 - `needs root`：CLI 写操作前加 `sudo`；GUI/TUI/Web 需要可用的 sudo/pkexec。
 - `XDG_RUNTIME_DIR is invalid`：不要用 `sudo causeway gui`；用普通用户启动，让 askpass 提权。
 - `start dns/udp[bootstrap]: detour to an empty direct outbound`：不要给 DNS server 设置 `detour=direct`；当前版本已自动省略。
+- 数据面启动失败：运行 `sudo causeway dataplane` 查看内嵌 sing-box 的启动错误；该命令读取 `/run/causeway/config.json`。
 - TUN 启动但 DNS 回环：检查运行配置中是否存在 `172.19.0.2/32 -> hijack-dns` 且位于私有地址规则之前。
 - DNS 未恢复：界面 DNS 页“恢复系统 DNS”，或调用 helper `dns.restore`。

@@ -14,6 +14,8 @@ import (
 
 	"github.com/robinhoo1973/causeway/internal/app"
 	"github.com/robinhoo1973/causeway/internal/askpass"
+	"github.com/robinhoo1973/causeway/internal/config"
+	"github.com/robinhoo1973/causeway/internal/dataplane"
 	"github.com/robinhoo1973/causeway/internal/gui"
 	"github.com/robinhoo1973/causeway/internal/platform"
 	"github.com/robinhoo1973/causeway/internal/tui"
@@ -123,6 +125,15 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Printf("%s · %s · %s\n", state.Mode.Label(), state.Fingerprint, state.Detail)
+	case "dataplane":
+		path := os.Getenv("CAUSEWAY_RUNTIME_CONFIG")
+		if path == "" {
+			path = config.DefaultPaths().Runtime("config.json")
+		}
+		if err := dataplane.Run(path); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	case "helper":
 		if !platform.IsElevated() {
 			fmt.Fprintln(os.Stderr, "helper requires root")
@@ -151,6 +162,7 @@ usage:
   causeway test
   causeway apply
   causeway import 'trojan://...'
+  causeway dataplane
   causeway version`)
 }
 
@@ -196,7 +208,7 @@ func requireRoot(command string) {
 		return
 	}
 	switch command {
-	case "import", "apply", "sources", "network", "migrate", "daemon", "test":
+	case "import", "apply", "sources", "network", "migrate", "daemon", "test", "dataplane":
 		fmt.Fprintln(os.Stderr, "需要 root 权限：sudo causeway "+command)
 		if command == "gui" {
 			fmt.Fprintln(os.Stderr, "GUI 保留显示环境：sudo -E causeway gui")

@@ -10,14 +10,14 @@ GOTOOLCHAIN=local go vet ./...
 覆盖：
 
 - URL 解析：trojan / vless / vmess / ss / hysteria2 / tuic / socks / http；SSR 明确拒绝。
-- sing-box 配置生成与 `check`。
+- sing-box 配置生成与内嵌引擎构造检查。
 - DNS：direct detour 省略、显式 dns_address 的 `hijack-dns` 路由顺序。
 - 数据源：多源合并、去重、无变化不重写、CIDR/域名解析。
 - 配置原子写入与 source 状态统计。
 
 ## 端到端验证矩阵
 
-历史验证在 arm64 Linux（Fyne/X11 桌面、systemd、sing-box 1.14.6）上执行，包含：
+历史验证在 arm64 Linux（Fyne/X11 桌面、systemd、内嵌 sing-box 1.14.6）上执行，包含：
 
 | 领域 | 内容 |
 |---|---|
@@ -77,8 +77,8 @@ sudo systemctl start passwall   # 如果之前关闭了外部代理
 Linux 主机上可对非 GUI 包做交叉编译检查：
 
 ```bash
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./internal/app ./internal/tui ./internal/webui ./internal/platform ./internal/config ./internal/core ./internal/version
-GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./internal/app ./internal/tui ./internal/webui ./internal/platform ./internal/config ./internal/core ./internal/version
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -tags with_utls,with_quic,with_gvisor ./internal/app ./internal/tui ./internal/webui ./internal/platform ./internal/config ./internal/core ./internal/version
+GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -tags with_utls,with_quic,with_gvisor ./internal/app ./internal/tui ./internal/webui ./internal/platform ./internal/config ./internal/core ./internal/version
 ```
 
 GUI 的 Windows/macOS 构建需要对应平台的 CGO 图形工具链；`.github/workflows/platform-build.yml` 在 macOS/Windows runner 上构建原生二进制。
@@ -91,7 +91,20 @@ GUI 的 Windows/macOS 构建需要对应平台的 CGO 图形工具链；`.github
 - `go test ./...`
 - `go build -trimpath -o dist/causeway ./cmd/causeway`
 
-CI 安装 Fyne 所需的 CGO/OpenGL/X11 开发库；arm64 deb 仍建议在目标架构构建，因为需要目标架构的 sing-box 与 CGO 依赖。
+CI 安装 Fyne 所需的 CGO/OpenGL/X11 开发库；arm64 deb 仍建议在目标架构构建，因为 GUI 需要目标架构的 CGO/OpenGL/X11 依赖；sing-box 已内嵌，不再需要单独准备引擎。
+
+## 0.2.0 单二进制验证
+
+在 radxa arm64 目标机上执行：
+
+- `dpkg -L causeway` 只包含 `/usr/bin/causeway`，不存在外部 `sing-box`。
+- `causeway test` 返回 `engine: embedded sing-box 1.14.6`。
+- systemd 以 `/usr/bin/causeway dataplane` 启动，mixed 2080、TUN 和 DNS hijack 正常。
+- GeoIP/GeoSite 数据源刷新使用进程内导出，规则文件可被内嵌引擎加载。
+- GUI、TUI、Web 均显示 `v0.2.0` 与构建号。
+- 用隔离配置和本机 HTTP 节点验证代理链路：`example.com`、`github.com` 返回 200。
+- 停止服务后 tun0、策略路由和 DNS 接管均恢复。
+- 官方 sing-box 1.14.6 与内嵌版本在同一外部节点上表现一致；当时该外部节点的 TLS 中继返回非 TLS 数据，属于节点/链路问题，不作为内嵌回归。
 
 ## 安全注意
 
