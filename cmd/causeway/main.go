@@ -199,6 +199,8 @@ func main() {
 		fmt.Printf("%s · %s · %s\n", state.Mode.Label(), state.Fingerprint, state.Detail)
 	case "lan":
 		runLAN(svc)
+	case "dns":
+		runDNS(svc)
 	case "dataplane":
 		path := os.Getenv("CAUSEWAY_RUNTIME_CONFIG")
 		if path == "" {
@@ -242,8 +244,45 @@ usage:
   causeway lan enable --interface br-lan --cidr 192.168.50.0/24
   causeway lan disable
   causeway lan status [--json]
+  causeway lan interfaces
+  causeway dns apply|backup|restore
   causeway dataplane
   causeway version`)
+}
+
+func runDNS(svc *app.Service) {
+	if len(os.Args) < 3 {
+		fmt.Fprintln(os.Stderr, "usage: causeway dns apply|backup|restore")
+		os.Exit(2)
+	}
+	switch os.Args[2] {
+	case "apply":
+		if err := svc.ApplyDNS(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("系统 DNS 已指向 Causeway TUN")
+	case "backup":
+		path, err := svc.EnsureDNSBackup()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println(path)
+	case "restore":
+		message, err := svc.RestoreDNS()
+		if err != nil {
+			if os.IsNotExist(err) {
+				return
+			}
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println(message)
+	default:
+		fmt.Fprintln(os.Stderr, "usage: causeway dns apply|backup|restore")
+		os.Exit(2)
+	}
 }
 
 func runLAN(svc *app.Service) {
@@ -301,6 +340,16 @@ func runLAN(svc *app.Service) {
 				os.Exit(2)
 			}
 		}
+		eligible := map[string]bool{}
+		for _, name := range langateway.Interfaces() {
+			eligible[name] = true
+		}
+		for _, name := range cfg.Interfaces {
+			if !eligible[name] {
+				fmt.Fprintf(os.Stderr, "接口 %s 不适合作为 LAN 网关（需要 IPv4 且不是默认路由/TUN/VPN）\n", name)
+				os.Exit(1)
+			}
+		}
 		if err := svc.SaveLANGateway(cfg); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
@@ -324,6 +373,10 @@ func runLAN(svc *app.Service) {
 			os.Exit(1)
 		}
 		fmt.Println("LAN 网关已关闭")
+	case "interfaces":
+		for _, name := range langateway.Interfaces() {
+			fmt.Println(name)
+		}
 	case "apply":
 		status, err := svc.ApplyLANGateway()
 		if err != nil {
@@ -339,7 +392,7 @@ func runLAN(svc *app.Service) {
 			os.Exit(1)
 		}
 	default:
-		fmt.Fprintln(os.Stderr, "usage: causeway lan enable|disable|status|apply|cleanup")
+		fmt.Fprintln(os.Stderr, "usage: causeway lan enable|disable|status|interfaces|apply|cleanup")
 		os.Exit(2)
 	}
 }
@@ -390,7 +443,7 @@ func requireRoot(command string) {
 		return
 	}
 	switch command {
-	case "import", "apply", "sources", "network", "migrate", "daemon", "test", "dataplane", "nodes", "use", "lan":
+	case "import", "apply", "sources", "network", "migrate", "daemon", "test", "dataplane", "nodes", "use", "lan", "dns":
 		fmt.Fprintln(os.Stderr, "需要 root 权限：sudo causeway "+command)
 		if command == "gui" {
 			fmt.Fprintln(os.Stderr, "GUI 保留显示环境：sudo -E causeway gui")

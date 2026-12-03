@@ -1,6 +1,6 @@
 # Causeway LAN 网关
 
-状态：已实现（Linux MVP，Causeway 0.4.1）  
+状态：已实现（Linux MVP，Causeway 0.4.4）  
 适用设备：NanoPi R5S（NetworkManager WAN/LAN、br-lan、dnsmasq、nftables）  
 实现范围：Linux 完整支持；Windows/macOS 保留配置和状态接口，但规则安装返回“仅支持 Linux”。
 
@@ -50,7 +50,7 @@
 | 字段 | 说明 |
 |---|---|
 | `enabled` | 总开关，默认 false |
-| `interfaces` | 只接受明确列出的 LAN 接口，默认 `br-lan` |
+| `interfaces` | 只接受明确列出的 LAN 接口，默认 `br-lan`；只能选择有 IPv4、非默认路由、非 TUN/VPN 的接口 |
 | `cidrs` | 允许进入代理的 LAN 源地址 |
 | `bypass_cidrs` | 目的地址属于这些网段时直连，不标记进 TUN |
 | `nat` | `external`（默认，宿主已有 NAT）、`auto`（Causeway 加 masquerade）、`none` |
@@ -73,8 +73,11 @@ sudo causeway lan enable \
 
 sudo causeway lan status
 sudo causeway lan status --json
+sudo causeway lan interfaces
 sudo causeway lan disable
 ```
+
+`causeway lan interfaces` 只列出适合做 LAN 网关的接口：有 IPv4 地址、不是默认路由出口、不是 TUN/VPN/容器虚拟接口。GUI 的下拉框使用同一份候选列表，WAN 接口不会出现在其中。
 
 运维/集成命令：
 
@@ -171,7 +174,7 @@ ExecStart=/usr/bin/causeway dataplane
 
 ## 7. 界面
 
-- GUI 新增“LAN 网关”页：状态、接口/CIDR、NAT、失败模式、DNS endpoint、启用/保存。
+- GUI 新增“LAN 网关”页：状态、系统接口下拉、CIDR、NAT、失败模式、DNS endpoint、启用/保存。
 - TUI 新增 LAN 页（键 `8` 进入，`e` 启用、`d` 关闭）；总页数从 7 变为 8。
 - Web 暴露 `/api/lan/save`；状态在 `/api/status` 的 `lan_gateway` 字段。
 - Windows/macOS GUI 也能看到页面和状态，但启用会收到“仅支持 Linux”的错误。

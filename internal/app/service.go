@@ -454,7 +454,7 @@ type ApplyResult struct {
 
 func (s *Service) Apply() (ApplyResult, error) {
 	if s.Config().DNS.Enabled {
-		_, _ = s.BackupDNS()
+		_, _ = s.EnsureDNSBackup()
 	}
 	backup, err := s.Store.Backup("apply")
 	if err != nil {

@@ -90,6 +90,23 @@ func FindTUN() string {
 	return ""
 }
 
+func defaultRouteDevices() map[string]bool {
+	devices := map[string]bool{}
+	out, err := command("ip", "route", "show", "default")
+	if err != nil {
+		return devices
+	}
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.Fields(line)
+		for i := 0; i+1 < len(fields); i++ {
+			if fields[i] == "dev" {
+				devices[fields[i+1]] = true
+			}
+		}
+	}
+	return devices
+}
+
 func interfaceExists(name string) bool {
 	_, err := command("ip", "link", "show", "dev", name)
 	return err == nil
@@ -114,14 +131,24 @@ func Apply(cfg core.LANGatewayConfig, dns core.DNSConfig) (Status, error) {
 	status := Status{
 		Enabled: cfg.Enabled, Interfaces: cfg.Interfaces, CIDRs: cfg.CIDRs,
 		BypassCIDRs: cfg.BypassCIDRs, DNSEndpoint: DNSEndpoint(cfg),
-		NAT: cfg.NAT, FailMode: cfg.FailMode, AllowProxyPort: cfg.AllowProxyPort, TUN: FindTUN(),
+		NAT: cfg.NAT, FailMode: cfg.FailMode, AllowProxyPort: cfg.AllowProxyPort,
+		AvailableInterfaces: Interfaces(), TUN: FindTUN(),
 	}
 	if !cfg.Enabled {
 		return status, nil
 	}
+	eligible := map[string]bool{}
+	for _, name := range Interfaces() {
+		eligible[name] = true
+	}
 	for _, name := range cfg.Interfaces {
 		if !interfaceExists(name) {
 			err := fmt.Errorf("LAN 接口不存在: %s", name)
+			status.LastError = err.Error()
+			return status, err
+		}
+		if !eligible[name] {
+			err := fmt.Errorf("接口 %s 不适合作为 LAN 网关（需要 IPv4 且不是默认路由/TUN/VPN）", name)
 			status.LastError = err.Error()
 			return status, err
 		}
@@ -211,7 +238,8 @@ func Inspect(cfg core.LANGatewayConfig, dns core.DNSConfig) Status {
 	status := Status{
 		Enabled: cfg.Enabled, Interfaces: cfg.Interfaces, CIDRs: cfg.CIDRs,
 		BypassCIDRs: cfg.BypassCIDRs, DNSEndpoint: DNSEndpoint(cfg),
-		NAT: cfg.NAT, FailMode: cfg.FailMode, AllowProxyPort: cfg.AllowProxyPort, TUN: FindTUN(),
+		NAT: cfg.NAT, FailMode: cfg.FailMode, AllowProxyPort: cfg.AllowProxyPort,
+		AvailableInterfaces: Interfaces(), TUN: FindTUN(),
 	}
 	status.IPForward = ipForward()
 	if !cfg.Enabled {

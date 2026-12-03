@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/robinhoo1973/causeway/internal/core"
@@ -20,19 +21,20 @@ const (
 )
 
 type Status struct {
-	Enabled        bool     `json:"enabled"`
-	Healthy        bool     `json:"healthy"`
-	Interfaces     []string `json:"interfaces"`
-	CIDRs          []string `json:"cidrs"`
-	BypassCIDRs    []string `json:"bypass_cidrs"`
-	TUN            string   `json:"tun"`
-	DNSEndpoint    string   `json:"dns_endpoint"`
-	NAT            string   `json:"nat"`
-	FailMode       string   `json:"fail_mode"`
-	AllowProxyPort bool     `json:"allow_proxy_port"`
-	RulesInstalled bool     `json:"rules_installed"`
-	IPForward      bool     `json:"ip_forward"`
-	LastError      string   `json:"last_error,omitempty"`
+	Enabled             bool     `json:"enabled"`
+	Healthy             bool     `json:"healthy"`
+	Interfaces          []string `json:"interfaces"`
+	CIDRs               []string `json:"cidrs"`
+	BypassCIDRs         []string `json:"bypass_cidrs"`
+	TUN                 string   `json:"tun"`
+	DNSEndpoint         string   `json:"dns_endpoint"`
+	NAT                 string   `json:"nat"`
+	FailMode            string   `json:"fail_mode"`
+	AllowProxyPort      bool     `json:"allow_proxy_port"`
+	AvailableInterfaces []string `json:"available_interfaces"`
+	RulesInstalled      bool     `json:"rules_installed"`
+	IPForward           bool     `json:"ip_forward"`
+	LastError           string   `json:"last_error,omitempty"`
 }
 
 var interfaceName = regexp.MustCompile(`^[A-Za-z0-9_.:@-]{1,15}$`)
@@ -88,6 +90,51 @@ func Validate(cfg core.LANGatewayConfig, dns core.DNSConfig) error {
 		return fmt.Errorf("DNS 端口必须在 1-65535 之间")
 	}
 	return nil
+}
+
+// Interfaces lists physical/software interfaces suitable as a LAN port.
+func Interfaces() []string {
+	all, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	wan := defaultRouteDevices()
+	var names []string
+	for _, item := range all {
+		name := item.Name
+		if item.Flags&net.FlagLoopback != 0 || item.Flags&net.FlagPointToPoint != 0 {
+			continue
+		}
+		if wan[name] {
+			continue
+		}
+		lower := strings.ToLower(name)
+		if strings.HasPrefix(lower, "tun") || strings.HasPrefix(lower, "tap") ||
+			strings.HasPrefix(lower, "tailscale") || strings.HasPrefix(lower, "wg") ||
+			strings.HasPrefix(lower, "docker") || strings.HasPrefix(lower, "veth") ||
+			strings.HasPrefix(lower, "virbr") {
+			continue
+		}
+		if !hasIPv4(item) {
+			continue
+		}
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+func hasIPv4(item net.Interface) bool {
+	addrs, err := item.Addrs()
+	if err != nil {
+		return false
+	}
+	for _, addr := range addrs {
+		if ipnet, ok := addr.(*net.IPNet); ok && ipnet.IP.To4() != nil {
+			return true
+		}
+	}
+	return false
 }
 
 func DNSEndpoint(cfg core.LANGatewayConfig) string {

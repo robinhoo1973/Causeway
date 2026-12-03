@@ -49,6 +49,10 @@ func platformDNSBackup() (dnsBackup, error) {
 	return dnsBackup{Kind: "darwin-networksetup", Content: data}, nil
 }
 
+func platformApplyDNS(address string) error {
+	return fmt.Errorf("DNS 系统接管当前仅支持 Linux")
+}
+
 func platformDNSRestore(backup dnsBackup) error {
 	var values map[string][]string
 	if err := json.Unmarshal(backup.Content, &values); err != nil {

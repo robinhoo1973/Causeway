@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.4.4 - 2026-12-03
+
+- LAN 网关的 LAN 接口改为系统接口下拉选择，新增 `causeway lan interfaces`；只列有 IPv4、非默认路由、非 TUN/VPN 的候选接口。
+- GUI 页面切换时重新拉取状态，修复外部 CLI 修改 LAN 网关后页面显示滞后。
+- 页面标题按节点配置状态动态更新。
+
+## 0.4.3 - 2026-12-03
+
+- 修复 `/etc/resolv.conf` 为符号链接且没有 `resolvectl` 时 DNS 接管失败。
+- DNS 接管改为写入符号链接目标（例如 `/run/resolvconf/resolv.conf`），保留原文件备份。
+- GUI 无节点状态标题修复纳入本版本。
+
+## 0.4.2 - 2026-12-03
+
+- 修复 Linux DNS 接管只备份不写入系统解析器的问题。
+- 新增 `causeway dns apply|backup|restore`；systemd 启停自动接管/恢复。
+- 无 `resolvectl` 的系统写 `/etc/resolv.conf`；有 `resolvectl` 时绑定到 TUN。
+- GUI 总览在未配置节点时不再显示“网络通路一切正常”。
+
 ## 0.4.1 - 2026-12-03
 
 - 修复 LAN 网关 TUN 探测把 Tailscale 等非 Causeway `tun` 接口误认为数据面接口。

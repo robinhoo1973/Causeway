@@ -266,17 +266,28 @@ func (ui *App) buildStatusbar() fyne.CanvasObject {
 	return container.NewStack(bg, container.NewPadded(bar))
 }
 
+func (ui *App) pageMetaFor(name string) (string, string) {
+	meta, ok := pageMeta[name]
+	if !ok {
+		meta = pageMeta["overview"]
+	}
+	if name == "overview" && !ui.status.NodeConfigured {
+		return "等待配置节点", "导入节点并应用后，Causeway 才能建立通路。"
+	}
+	return meta.title, meta.desc
+}
+
 func (ui *App) buildHeader() fyne.CanvasObject {
-	meta := pageMeta[ui.current]
+	title, desc := ui.pageMetaFor(ui.current)
 	ui.headerEyebrow = canvas.NewText(strings.ToUpper(ui.current), colorFaint)
 	ui.headerEyebrow.TextSize = 10
 	ui.headerEyebrow.FontSource = cjkFont
 	eyebrow := ui.headerEyebrow
-	ui.headerTitle = canvas.NewText(meta.title, colorText)
+	ui.headerTitle = canvas.NewText(title, colorText)
 	ui.headerTitle.TextSize = 24
 	ui.headerTitle.TextStyle = fyne.TextStyle{Bold: true}
 	ui.headerTitle.FontSource = cjkFont
-	ui.headerDesc = widget.NewLabel(meta.desc)
+	ui.headerDesc = widget.NewLabel(desc)
 	ui.headerDesc.Wrapping = fyne.TextWrapWord
 	ui.headerDesc.Importance = widget.LowImportance
 	titleBox := container.NewVBox(eyebrow, ui.headerTitle, ui.headerDesc)
@@ -334,20 +345,21 @@ func (ui *App) showPage(name string) {
 	for key, btn := range ui.navButtons {
 		btn.SetSelected(key == name)
 	}
-	meta := pageMeta[name]
+	title, desc := ui.pageMetaFor(name)
 	if ui.headerEyebrow != nil {
 		ui.headerEyebrow.Text = strings.ToUpper(name)
 		ui.headerEyebrow.Refresh()
 	}
 	if ui.headerTitle != nil {
-		ui.headerTitle.Text = meta.title
+		ui.headerTitle.Text = title
 		ui.headerTitle.Refresh()
 	}
 	if ui.headerDesc != nil {
-		ui.headerDesc.SetText(meta.desc)
+		ui.headerDesc.SetText(desc)
 	}
 	ui.scroll.Content = ui.buildPage()
 	ui.scroll.Refresh()
+	ui.refresh()
 }
 
 func (ui *App) refresh() {
@@ -364,6 +376,14 @@ func (ui *App) refresh() {
 			}
 			ui.scroll.Content = ui.buildPage()
 			ui.scroll.Refresh()
+			title, desc := ui.pageMetaFor(ui.current)
+			if ui.headerTitle != nil {
+				ui.headerTitle.Text = title
+				ui.headerTitle.Refresh()
+			}
+			if ui.headerDesc != nil {
+				ui.headerDesc.SetText(desc)
+			}
 			if ui.headerExtra != nil {
 				ui.headerExtra.Objects = nil
 				ui.headerExtra.Refresh()

@@ -14,6 +14,7 @@ func Apply(cfg core.LANGatewayConfig, dns core.DNSConfig) (Status, error) {
 		Enabled: cfg.Enabled, Interfaces: cfg.Interfaces, CIDRs: cfg.CIDRs,
 		BypassCIDRs: cfg.BypassCIDRs, DNSEndpoint: DNSEndpoint(cfg),
 		NAT: cfg.NAT, FailMode: cfg.FailMode, AllowProxyPort: cfg.AllowProxyPort,
+		AvailableInterfaces: Interfaces(),
 	}
 	if cfg.Enabled {
 		err := fmt.Errorf("LAN 网关当前仅支持 Linux")
@@ -30,11 +31,14 @@ func Inspect(cfg core.LANGatewayConfig, dns core.DNSConfig) Status {
 		Enabled: cfg.Enabled, Interfaces: cfg.Interfaces, CIDRs: cfg.CIDRs,
 		BypassCIDRs: cfg.BypassCIDRs, DNSEndpoint: DNSEndpoint(cfg),
 		NAT: cfg.NAT, FailMode: cfg.FailMode, AllowProxyPort: cfg.AllowProxyPort,
+		AvailableInterfaces: Interfaces(),
 	}
 	if cfg.Enabled {
 		status.LastError = "LAN 网关当前仅支持 Linux"
 	}
 	return status
 }
+
+func defaultRouteDevices() map[string]bool { return map[string]bool{} }
 
 func WaitForTUN(timeout time.Duration) string { return "" }

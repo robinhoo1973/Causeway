@@ -46,6 +46,31 @@ func (s *Service) BackupDNS() (string, error) {
 	return target, nil
 }
 
+// EnsureDNSBackup keeps the original system DNS settings for the next
+// restore. Repeated Apply calls must not overwrite the original backup with
+// the TUN nameserver.
+func (s *Service) EnsureDNSBackup() (string, error) {
+	path := s.Store.Paths.State("dns-backup.json")
+	if _, err := os.Stat(path); err == nil {
+		return path, nil
+	}
+	return s.BackupDNS()
+}
+
+// ApplyDNS points the system resolver at the Causeway TUN address.
+func (s *Service) ApplyDNS() error {
+	cfg := s.Config()
+	if !cfg.DNS.Enabled || cfg.DNS.Mode != "hijack" {
+		return nil
+	}
+	path, err := s.EnsureDNSBackup()
+	if err != nil {
+		return err
+	}
+	_ = path
+	return platformApplyDNS(cfg.DNS.DNSAddress)
+}
+
 func (s *Service) RestoreDNS() (string, error) {
 	path := s.Store.Paths.State("dns-backup.json")
 	data, err := os.ReadFile(path)

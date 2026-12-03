@@ -25,9 +25,24 @@ func (ui *App) pageLAN() fyne.CanvasObject {
 	}
 	enabled := widget.NewCheck("启用 LAN 网关", nil)
 	enabled.SetChecked(status.Enabled)
-	interfaces := widget.NewEntry()
-	interfaces.SetText(strings.Join(status.Interfaces, ","))
-	interfaces.SetPlaceHolder("br-lan")
+	interfaceOptions := append([]string(nil), status.AvailableInterfaces...)
+	currentInterface := firstString(status.Interfaces)
+	found := false
+	for _, name := range interfaceOptions {
+		if name == currentInterface {
+			found = true
+			break
+		}
+	}
+	if !found {
+		currentInterface = ""
+	}
+	interfaces := widget.NewSelect(interfaceOptions, nil)
+	if currentInterface != "" {
+		interfaces.SetSelected(currentInterface)
+	} else if len(interfaceOptions) > 0 {
+		interfaces.SetSelectedIndex(0)
+	}
 	cidrs := widget.NewEntry()
 	cidrs.SetText(strings.Join(status.CIDRs, ","))
 	cidrs.SetPlaceHolder("192.168.50.0/24")
@@ -56,7 +71,7 @@ func (ui *App) pageLAN() fyne.CanvasObject {
 		cfg := core.DefaultLANGatewayConfig(ui.status.DNS)
 		current := ui.status.LANGateway
 		cfg.Enabled = enabled.Checked
-		cfg.Interfaces = splitCSV(interfaces.Text)
+		cfg.Interfaces = []string{interfaces.Selected}
 		cfg.CIDRs = splitCSV(cidrs.Text)
 		cfg.NAT = nat.Selected
 		cfg.FailMode = failMode.Selected
@@ -90,7 +105,7 @@ func (ui *App) pageLAN() fyne.CanvasObject {
 		button("仅保存", widget.LowImportance, func() {
 			cfg := core.DefaultLANGatewayConfig(ui.status.DNS)
 			cfg.Enabled = enabled.Checked
-			cfg.Interfaces = splitCSV(interfaces.Text)
+			cfg.Interfaces = []string{interfaces.Selected}
 			cfg.CIDRs = splitCSV(cidrs.Text)
 			cfg.NAT = nat.Selected
 			cfg.FailMode = failMode.Selected
@@ -125,6 +140,7 @@ func (ui *App) pageLAN() fyne.CanvasObject {
 		form,
 		allowProxy,
 		actions,
+		muted("只列出有 IPv4、不是默认路由出口、非 TUN/VPN 的接口。"),
 		muted("默认 fail-open：Causeway 停止时自动清理规则，LAN 回直连。NAT external 依赖宿主已有 masquerade。"),
 	))
 	return container.NewVBox(
@@ -139,6 +155,13 @@ func (ui *App) pageLAN() fyne.CanvasObject {
 
 func (ui *App) ConfigLANGatewayAllowProxy() bool {
 	return ui.status.LANGateway.AllowProxyPort
+}
+
+func firstString(values []string) string {
+	if len(values) == 0 {
+		return ""
+	}
+	return values[0]
 }
 
 func splitCSV(value string) []string {
