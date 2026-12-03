@@ -31,6 +31,7 @@ type ServiceStatus struct {
 	Engine         string                  `json:"engine"`
 	EngineVersion  string                  `json:"engine_version"`
 	Node           core.NodeView           `json:"node"`
+	Nodes          []core.NodeView         `json:"nodes"`
 	NodeConfigured bool                    `json:"node_configured"`
 	Upstream       core.Upstream           `json:"upstream"`
 	Split          core.SplitConfig        `json:"split"`
@@ -88,7 +89,7 @@ func (s *Service) Status() ServiceStatus {
 	return ServiceStatus{
 		Version: appversion.Version, Build: appversion.BuildNumber(),
 		Platform: platform.Label(), Engine: engine, EngineVersion: version,
-		Node: cfg.Node.View(), NodeConfigured: cfg.Node.Server != "",
+		Node: cfg.Node.View(), Nodes: cfg.NodeViews(), NodeConfigured: cfg.Node.Server != "",
 		Upstream: cfg.Upstream, Split: cfg.Split, Bridge: cfg.Bridge,
 		NetworkMode: mode, DNS: cfg.DNS, Sources: cfg.Sources,
 		Services:    services,
@@ -120,13 +121,107 @@ func (s *Service) ImportNode(raw string) (core.NodeView, error) {
 	if err != nil {
 		return core.NodeView{}, err
 	}
+	if strings.TrimSpace(result.Node.Name) == "" {
+		result.Node.Name = fmt.Sprintf("%s:%d", result.Node.Server, result.Node.Port)
+	}
 	s.mu.Lock()
 	s.cfg.Node = result.Node
+	s.upsertNodeLocked(result.Node)
+	err = s.Store.Save(s.cfg)
 	s.mu.Unlock()
-	if err := s.Save(); err != nil {
+	if err != nil {
 		return core.NodeView{}, err
 	}
 	return result.Node.View(), nil
+}
+
+// Nodes returns every saved node, masked for display.
+func (s *Service) Nodes() []core.NodeView {
+	return s.Config().NodeViews()
+}
+
+// ActivateNode makes a saved node the active outbound.
+func (s *Service) ActivateNode(name string) (core.NodeView, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return core.NodeView{}, fmt.Errorf("节点名称不能为空")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, node := range s.cfg.Nodes {
+		if node.Name == name || node.Key() == name {
+			s.cfg.Node = node
+			if err := s.Store.Save(s.cfg); err != nil {
+				return core.NodeView{}, err
+			}
+			return node.View(), nil
+		}
+	}
+	return core.NodeView{}, fmt.Errorf("未找到节点: %s", name)
+}
+
+// ImportNodes merges a batch of nodes into the saved library.
+func (s *Service) ImportNodes(nodes []core.Node) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	added := 0
+	for _, node := range nodes {
+		node.Name = strings.TrimSpace(node.Name)
+		node.Protocol = strings.ToLower(strings.TrimSpace(node.Protocol))
+		if node.Name == "" {
+			node.Name = fmt.Sprintf("%s:%d", node.Server, node.Port)
+		}
+		node.Server = strings.TrimSpace(node.Server)
+		if node.Protocol == "" {
+			node.Protocol = "trojan"
+		}
+		if node.Server == "" || node.Port < 1 || node.Port > 65535 {
+			return added, fmt.Errorf("节点 %q 的服务器或端口无效", node.Name)
+		}
+		if !supportedProtocol(node.Protocol) {
+			return added, fmt.Errorf("节点 %q 的协议不受支持: %s", node.Name, node.Protocol)
+		}
+		if node.Password == "" && node.UUID == "" && node.Username == "" {
+			return added, fmt.Errorf("节点 %q 缺少凭据", node.Name)
+		}
+		key := node.Key()
+		found := false
+		for index := range s.cfg.Nodes {
+			if s.cfg.Nodes[index].Key() == key {
+				s.cfg.Nodes[index] = node
+				found = true
+				break
+			}
+		}
+		if !found {
+			s.cfg.Nodes = append(s.cfg.Nodes, node)
+			added++
+		}
+	}
+	if err := s.Store.Save(s.cfg); err != nil {
+		return 0, err
+	}
+	return added, nil
+}
+
+func supportedProtocol(protocol string) bool {
+	switch protocol {
+	case "trojan", "vless", "vmess", "shadowsocks", "hysteria2", "tuic", "socks", "http":
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Service) upsertNodeLocked(node core.Node) {
+	key := node.Key()
+	for index := range s.cfg.Nodes {
+		if s.cfg.Nodes[index].Key() == key {
+			s.cfg.Nodes[index] = node
+			return
+		}
+	}
+	s.cfg.Nodes = append(s.cfg.Nodes, node)
 }
 
 func (s *Service) SaveNode(node core.Node) (core.NodeView, error) {
@@ -153,7 +248,11 @@ func (s *Service) SaveNode(node core.Node) (core.NodeView, error) {
 	if node.Server == "" || (node.Password == "" && node.UUID == "") {
 		return core.NodeView{}, fmt.Errorf("服务器和凭据不能为空")
 	}
+	if strings.TrimSpace(node.Name) == "" {
+		node.Name = fmt.Sprintf("%s:%d", node.Server, node.Port)
+	}
 	s.cfg.Node = node
+	s.upsertNodeLocked(node)
 	if err := s.Store.Save(s.cfg); err != nil {
 		return core.NodeView{}, err
 	}

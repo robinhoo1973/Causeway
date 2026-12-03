@@ -23,13 +23,13 @@ func (ui *App) pageOverview() fyne.CanvasObject {
 		stateColor = colorAccent
 	}
 	hero := container.NewVBox(
-		container.NewHBox(statusDot(stateColor), heading(stateText), chip("公司代理 → Trojan 分流", "direct")),
-		body("公司代理可达时 Trojan 经 HTTP CONNECT 出站；家庭网络按模式直连；未知网络默认阻断。"),
+		container.NewHBox(statusDot(stateColor), heading(stateText), chip("公司代理 → 节点分流", "direct")),
+		body("公司代理可达时节点经 HTTP CONNECT 出站；家庭网络按模式直连；未知网络默认阻断。"),
 		container.NewHBox(
 			chip("本机应用", "direct"), muted("→"),
 			chip("本地代理 :2080", "proxy"), muted("→"),
 			chip("公司代理", "proxy"), muted("→"),
-			chip("Trojan 节点", "proxy"), muted("→"),
+			chip("节点", "proxy"), muted("→"),
 			chip("互联网", "direct"),
 		),
 		container.NewGridWithColumns(4,
@@ -145,13 +145,59 @@ func (ui *App) pageNode() fyne.CanvasObject {
 			ui.err("导入失败", err)
 			return
 		}
-		ui.info("导入成功", "节点："+firstNonEmpty(view.Name, view.Server)+"\n保存前请执行测试。")
+		ui.info("导入成功", "节点："+firstNonEmpty(view.Name, view.Server)+"\n已加入节点库并设为当前节点；保存前请执行测试。")
 		ui.refresh()
 	})
 	importPanel := panel("从分享链接导入", container.NewVBox(
 		field("节点链接", urlEntry),
 		importBtn,
 		muted("凭据只在本机处理；拒绝关闭证书校验的链接。"),
+	))
+
+	nodeLabels := make([]string, 0, len(status.Nodes))
+	nodeNames := make([]string, 0, len(status.Nodes))
+	for _, node := range status.Nodes {
+		nodeLabels = append(nodeLabels, nodeLabel(node))
+		nodeNames = append(nodeNames, node.Name)
+	}
+	nodeSelect := widget.NewSelect(nodeLabels, nil)
+	nodeSelect.PlaceHolder = "尚无已保存节点"
+	for index, node := range status.Nodes {
+		if node.Active {
+			nodeSelect.SetSelectedIndex(index)
+			break
+		}
+	}
+	switchNode := func(apply bool) {
+		index := nodeSelect.SelectedIndex()
+		if index < 0 || index >= len(nodeNames) {
+			ui.err("切换节点失败", fmt.Errorf("请选择一个已保存节点"))
+			return
+		}
+		view, err := ui.svc.ActivateNode(nodeNames[index])
+		if err != nil {
+			ui.err("切换节点失败", err)
+			return
+		}
+		message := "已切换到 " + firstNonEmpty(view.Name, view.Server) + "；点击应用后生效。"
+		if apply {
+			result, err := ui.svc.Apply()
+			if err != nil {
+				ui.err("应用节点失败", err)
+				return
+			}
+			message = "已切换并应用：" + firstNonEmpty(view.Name, view.Server) + "\n" + result.Message
+		}
+		ui.info("节点切换", message)
+		ui.refresh()
+	}
+	libraryPanel := panel("已保存节点", container.NewVBox(
+		nodeSelect,
+		container.NewHBox(
+			button("切换节点", widget.MediumImportance, func() { switchNode(false) }),
+			button("切换并应用", widget.HighImportance, func() { switchNode(true) }),
+			muted(fmt.Sprintf("共 %d 个节点；导入会加入列表", len(status.Nodes))),
+		),
 	))
 
 	form := container.NewVBox(
@@ -212,7 +258,7 @@ func (ui *App) pageNode() fyne.CanvasObject {
 	)))
 
 	upstreamPanel := panel("上游出口", container.NewVBox(
-		kv("模式", status.Upstream.Mode, "地址", upstreamSummary(status.Upstream), "说明", "公司代理同时供 Trojan detour 与桥接探活使用。"),
+		kv("模式", status.Upstream.Mode, "地址", upstreamSummary(status.Upstream), "说明", "公司代理同时供节点 detour 与桥接探活使用。"),
 		button("配置上游出口", widget.MediumImportance, func() { ui.showPage("bridge") }),
 	))
 
@@ -228,9 +274,22 @@ func (ui *App) pageNode() fyne.CanvasObject {
 		}),
 	))
 	return container.NewVBox(
+		libraryPanel,
 		container.NewGridWithColumns(2, importPanel, testPanel),
 		container.NewGridWithColumns(2, manualPanel, upstreamPanel),
 	)
+}
+
+func nodeLabel(node core.NodeView) string {
+	name := strings.TrimSpace(node.Name)
+	if name == "" {
+		name = fmt.Sprintf("%s:%d", node.Server, node.Port)
+	}
+	active := ""
+	if node.Active {
+		active = "● "
+	}
+	return fmt.Sprintf("%s%s · %s · %s:%d", active, name, node.Protocol, node.Server, node.Port)
 }
 
 func metric(label, value, detail string) fyne.CanvasObject {

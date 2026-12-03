@@ -163,6 +163,17 @@ func (r *Remote) SaveNode(node core.Node) (core.NodeView, error) {
 	return out, err
 }
 
+func (r *Remote) Nodes() (out []core.NodeView) {
+	_ = r.call("nodes.list", nil, &out)
+	return
+}
+
+func (r *Remote) ActivateNode(name string) (core.NodeView, error) {
+	var out core.NodeView
+	err := r.call("node.activate", map[string]string{"name": name}, &out)
+	return out, err
+}
+
 func (r *Remote) TestNode() (CheckResult, error) {
 	var out CheckResult
 	err := r.call("node.test", nil, &out)

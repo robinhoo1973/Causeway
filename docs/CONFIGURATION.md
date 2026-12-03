@@ -28,6 +28,29 @@ sudo causeway test
 
 凭据在 `NodeView` 中掩码：界面不会展示已保存密码/UUID 明文。
 
+已保存节点放在 `nodes` 数组，`node` 是当前活动节点：
+
+```json
+{
+  "node": {"name": "HK-1", "protocol": "trojan", "server": "hk.example.com", "port": 443, "password": "..."},
+  "nodes": [
+    {"name": "HK-1", "protocol": "trojan", "server": "hk.example.com", "port": 443, "password": "..."},
+    {"name": "JP-1", "protocol": "tuic", "server": "jp.example.com", "port": 443, "uuid": "...", "password": "..."}
+  ]
+}
+```
+
+切换：
+
+```bash
+sudo causeway nodes
+sudo causeway use 'JP-1'
+sudo causeway use 'JP-1' --apply
+sudo causeway nodes import nodes.json
+```
+
+节点名称是库内唯一键；再次导入同名节点会更新原条目。旧配置只有 `node` 时，加载/保存会自动补入 `nodes`。
+
 ## 上游出口
 
 ```json

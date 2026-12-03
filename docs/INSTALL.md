@@ -42,7 +42,7 @@ scripts/build-deb.sh arm64
 产物：
 
 ```
-dist/causeway_0.2.0_arm64.deb
+dist/causeway_0.3.0_arm64.deb
 ```
 
 包内文件：
@@ -57,16 +57,38 @@ dist/causeway_0.2.0_arm64.deb
 ## 安装
 
 ```bash
-sudo dpkg -i dist/causeway_0.2.0_arm64.deb
+sudo dpkg -i dist/causeway_0.3.0_arm64.deb
 ```
 
 首次配置：
 
 ```bash
 sudo causeway import 'trojan://password@host:443?sni=example.com'
+sudo causeway nodes
 sudo causeway test
 sudo systemctl enable --now causeway.service causewayd.service
 ```
+
+多个节点会保存在节点库中，切换后应用：
+
+```bash
+sudo causeway use '节点名称'
+sudo causeway use '节点名称' --apply
+```
+
+### 从 Passwall 迁移节点
+
+在能同时访问 OpenWrt 和本仓库的机器上执行：
+
+```bash
+ssh root@192.168.20.1 'uci -q show passwall' | \
+  python3 scripts/migrate-passwall.py > /tmp/passwall-nodes.json
+chmod 600 /tmp/passwall-nodes.json
+scp /tmp/passwall-nodes.json user@host:/tmp/
+ssh user@host 'sudo causeway nodes import /tmp/passwall-nodes.json; rm -f /tmp/passwall-nodes.json'
+```
+
+输出文件包含节点凭据；导入后删除。SSR 节点无法迁移，sing-box 1.14 已移除 ShadowsocksR。
 
 服务启动后检查：
 

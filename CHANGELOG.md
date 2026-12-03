@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3.0 - 2026-12-03
+
+多节点切换。
+
+### 节点库
+- 配置新增 `nodes` 节点库，保留 `node` 作为当前活动节点。
+- GUI 节点页显示已保存节点，可“切换节点”或“切换并应用”。
+- TUI 节点页按 `n` 循环切换已保存节点。
+- Web 控制台增加节点选择器与切换接口。
+- CLI 新增 `causeway nodes`、`causeway nodes import <json>`、`causeway use <name> [--apply]`。
+- 导入链接会加入节点库并设为当前节点；重复名称覆盖同一条目。
+- 旧配置中的单节点在加载时自动并入节点库。
+
+### Passwall 迁移
+- 新增 `scripts/migrate-passwall.py`，把 `uci show passwall` 转成 Causeway 节点 JSON。
+- 支持 Xray VLESS/Trojan、Trojan-Plus、sing-box TUIC/Hysteria2/Trojan。
+- SSR 和分流占位节点会跳过并列出原因。
+
 ## 0.2.0 - 2026-12-03
 
 单二进制版本。

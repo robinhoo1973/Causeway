@@ -11,6 +11,8 @@ type Backend interface {
 	Status() ServiceStatus
 	ImportNode(string) (core.NodeView, error)
 	SaveNode(core.Node) (core.NodeView, error)
+	Nodes() []core.NodeView
+	ActivateNode(string) (core.NodeView, error)
 	TestNode() (CheckResult, error)
 	SaveUpstream(core.Upstream) error
 	SaveSplit(core.SplitConfig) error

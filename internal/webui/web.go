@@ -33,6 +33,7 @@ func Run(addr string) error {
 	mux.HandleFunc("/api/status", server.status)
 	mux.HandleFunc("/api/node/import", server.importNode)
 	mux.HandleFunc("/api/node/test", server.testNode)
+	mux.HandleFunc("/api/nodes/activate", server.activateNode)
 	mux.HandleFunc("/api/apply", server.apply)
 	mux.HandleFunc("/api/sources/update", server.updateSources)
 	mux.HandleFunc("/api/network/detect", server.detectNetwork)
@@ -82,6 +83,26 @@ func (s *Server) importNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view, err := s.svc.ImportNode(payload.URL)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "node": view})
+}
+
+func (s *Server) activateNode(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var payload struct {
+		Name string `json:"name"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&payload); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	view, err := s.svc.ActivateNode(payload.Name)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err)
 		return
@@ -183,6 +204,50 @@ const liveScript = `<script>
       if(key.textContent.trim() === text && key.nextElementSibling) key.nextElementSibling.textContent = value;
     });
   }
+  function nodeText(node){
+    const name = node.name || (node.server + ':' + node.port);
+    return (node.active ? '● ' : '') + name + ' · ' + node.protocol + ' · ' + node.server + ':' + node.port;
+  }
+  function renderNodes(s){
+    const section = document.querySelector('[data-panel-content="node"] .split-main > div');
+    if(!section) return;
+    let card = document.getElementById('live-node-library');
+    if(!card){
+      card = document.createElement('div');
+      card.className = 'card';
+      card.id = 'live-node-library';
+      card.innerHTML = '<div class="card-head"><h2>已保存节点</h2><span class="sub">切换后点击应用生效</span></div><div class="card-body"><div class="field"><label for="live-node-select">节点</label><select class="select" id="live-node-select"></select></div><div class="actions"><button type="button" class="btn primary" data-live-node="apply">切换并应用</button><button type="button" class="btn ghost" data-live-node="switch">仅切换</button></div></div>';
+      section.insertBefore(card, section.firstChild);
+      card.querySelector('[data-live-node="switch"]').addEventListener('click', function(){ activateNode(false); });
+      card.querySelector('[data-live-node="apply"]').addEventListener('click', function(){ activateNode(true); });
+    }
+    const select = card.querySelector('#live-node-select');
+    const current = select.value;
+    select.innerHTML = '';
+    (s.nodes || []).forEach(function(node){
+      const option = document.createElement('option');
+      option.value = node.name;
+      option.textContent = nodeText(node);
+      if(node.active) option.selected = true;
+      select.appendChild(option);
+    });
+    if(current && !(s.nodes || []).some(function(n){ return n.name === current; })) select.value = current;
+  }
+  async function activateNode(apply){
+    const select = document.querySelector('#live-node-select');
+    if(!select || !select.value){
+      if(window.showToast) window.showToast('没有已保存节点');
+      return;
+    }
+    try {
+      await api('/api/nodes/activate', {method:'POST', body:JSON.stringify({name:select.value})});
+      if(apply) await api('/api/apply', {method:'POST'});
+      if(window.showToast) window.showToast(apply ? '节点已切换并应用' : '节点已切换，点击应用生效');
+      refresh();
+    } catch (err) {
+      if(window.showToast) window.showToast('切换失败：' + err.message);
+    }
+  }
   async function refresh(){
     try {
       const s = await api('/api/status');
@@ -198,6 +263,7 @@ const liveScript = `<script>
       setKV('上游', s.upstream.host ? s.upstream.host + ':' + s.upstream.port : '直连');
       setKV('TLS / SNI', s.node.tls?.server_name || '自动');
       setKV('密码', s.node.password || '***');
+      renderNodes(s);
       const state = document.querySelector('.health .state');
       if(state) state.textContent = s.node_configured ? '运行正常' : '等待配置节点';
       const healthTime = document.querySelector('.health .time');

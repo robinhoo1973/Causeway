@@ -94,6 +94,16 @@ func handleHelper(service *Service, request helperRequest) (any, error) {
 		return service.SaveNode(node)
 	case "node.test":
 		return service.TestNode()
+	case "nodes.list":
+		return service.Nodes(), nil
+	case "node.activate":
+		var params struct {
+			Name string `json:"name"`
+		}
+		if err := json.Unmarshal(request.Params, &params); err != nil {
+			return nil, err
+		}
+		return service.ActivateNode(params.Name)
 	case "upstream.save":
 		var params core.Upstream
 		if err := json.Unmarshal(request.Params, &params); err != nil {

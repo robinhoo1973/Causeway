@@ -17,7 +17,7 @@ Causeway 是一个面向桌面和小型网络环境的网络通路控制台：�
 
 ### 一个界面管理整条通路
 
-- **节点**：Trojan、VLESS、VMess、Shadowsocks、Hysteria2、TUIC、SOCKS、HTTP。
+- **节点**：Trojan、VLESS、VMess、Shadowsocks、Hysteria2、TUIC、SOCKS、HTTP；保存多个节点后可一键切换。
 - **分流**：智能分流、代理境外、海外旅行、全局代理、流量直连五种模式。
 - **网络场景**：公司、家庭、酒店旅馆、未知网络四套策略。
 - **DNS 接管**：本机接管 DNS，国内直连、海外走节点、广告域名拦截。
@@ -81,7 +81,7 @@ Causeway 会记录网络指纹。再次回到同一网络时，自动套用对�
 Debian / arm64 安装包：
 
 ```bash
-sudo dpkg -i causeway_0.2.0_arm64.deb
+sudo dpkg -i causeway_0.3.0_arm64.deb
 ```
 
 首次配置：
@@ -95,6 +95,8 @@ sudo systemctl enable --now causeway.service causewayd.service
 然后打开桌面应用 **Causeway**，或运行：
 
 ```bash
+sudo causeway nodes
+sudo causeway use '节点名称' --apply
 causeway gui
 causeway tui
 causeway web 127.0.0.1:8787

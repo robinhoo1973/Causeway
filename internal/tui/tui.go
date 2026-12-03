@@ -53,14 +53,16 @@ type logsMsg struct {
 }
 
 type Model struct {
-	svc     svcapp.Backend
-	status  svcapp.ServiceStatus
-	screen  int
-	width   int
-	height  int
-	busy    bool
-	message string
-	logs    string
+	svc         svcapp.Backend
+	status      svcapp.ServiceStatus
+	screen      int
+	width       int
+	height      int
+	busy        bool
+	message     string
+	logs        string
+	importing   bool
+	importInput string
 }
 
 func Run() error {
@@ -103,6 +105,44 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case tea.KeyMsg:
 		if m.busy {
+			return m, nil
+		}
+		if m.importing {
+			switch msg.String() {
+			case "ctrl+c":
+				return m, tea.Quit
+			case "esc":
+				m.importing = false
+				m.importInput = ""
+				m.message = "已取消导入"
+			case "enter":
+				raw := strings.TrimSpace(m.importInput)
+				m.importing = false
+				m.importInput = ""
+				if raw == "" {
+					m.message = "导入链接为空"
+					break
+				}
+				m.busy = true
+				return m, func() tea.Msg {
+					view, err := m.svc.ImportNode(raw)
+					if err != nil {
+						return actionMsg{err: err}
+					}
+					return actionMsg{text: "已导入并加入节点库: " + firstNonEmpty(view.Name, view.Server)}
+				}
+			case "backspace", "ctrl+h":
+				runes := []rune(m.importInput)
+				if len(runes) > 0 {
+					m.importInput = string(runes[:len(runes)-1])
+				}
+			case " ", "space":
+				m.importInput += " "
+			default:
+				if msg.Type == tea.KeyRunes {
+					m.importInput += string(msg.Runes)
+				}
+			}
 			return m, nil
 		}
 		switch msg.String() {
@@ -148,6 +188,36 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				return actionMsg{text: message}
 			}
+		case "i":
+			if m.screen != 1 {
+				break
+			}
+			m.importing = true
+			m.importInput = ""
+			m.message = "粘贴节点链接，Enter 导入，Esc 取消"
+		case "n":
+			if m.screen != 1 {
+				break
+			}
+			if len(m.status.Nodes) < 2 {
+				m.message = "没有其他已保存节点"
+				break
+			}
+			next := m.status.Nodes[0]
+			for index, node := range m.status.Nodes {
+				if node.Active {
+					next = m.status.Nodes[(index+1)%len(m.status.Nodes)]
+					break
+				}
+			}
+			m.busy = true
+			return m, func() tea.Msg {
+				view, err := m.svc.ActivateNode(next.Name)
+				if err != nil {
+					return actionMsg{err: err}
+				}
+				return actionMsg{text: "已切换节点: " + firstNonEmpty(view.Name, view.Server) + " · 按 a 应用"}
+			}
 		case "m":
 			current := m.status.Split.Mode
 			next := core.ModeSmart
@@ -176,7 +246,9 @@ func (m *Model) View() string {
 		width = 60
 	}
 	parts := []string{m.header(width), m.nav(width), m.body(width)}
-	if m.message != "" {
+	if m.importing {
+		parts = append(parts, amber.Render("  导入节点> ")+m.importInput+accent.Render("▏"))
+	} else if m.message != "" {
 		parts = append(parts, amber.Render("  "+m.message))
 	}
 	content := strings.Join(parts, "\n")
@@ -256,7 +328,7 @@ func (m *Model) overviewScreen(width int, narrow bool) string {
 	right := text.Bold(true).Render("通路") + "\n" +
 		"应用 → 本地代理 127.0.0.1:2080\n" +
 		"     → 公司代理 " + upstreamString(m.status.Upstream) + "\n" +
-		"     → Trojan " + firstNonEmpty(m.status.Node.Server, "未配置") + "\n\n" +
+		"     → 节点 " + firstNonEmpty(m.status.Node.Server, "未配置") + "\n\n" +
 		text.Bold(true).Render("节点") + "\n" +
 		muted.Render("传输 ") + firstNonEmpty(m.status.Node.Transport.Type, "tcp") + "  ·  " + firstNonEmpty(m.status.Node.TLS.ServerName, "SNI 自动") + "\n" +
 		muted.Render("网络 ") + m.status.NetworkMode.Label()
@@ -274,12 +346,23 @@ func (m *Model) nodeScreen(width int, narrow bool) string {
 		"TLS SNI  " + firstNonEmpty(node.TLS.ServerName, "自动") + "\n" +
 		"密码     " + node.Password + "\n\n" +
 		muted.Render("t 测试  a 保存并应用")
+	saved := text.Bold(true).Render(fmt.Sprintf("已保存节点 · %d", len(m.status.Nodes))) + "\n"
+	for index, savedNode := range m.status.Nodes {
+		if index >= 6 {
+			saved += muted.Render("…") + "\n"
+			break
+		}
+		marker := "  "
+		if savedNode.Active {
+			marker = accent.Render("● ")
+		}
+		saved += marker + firstNonEmpty(savedNode.Name, savedNode.Server) + muted.Render(" · "+savedNode.Protocol) + "\n"
+	}
+	saved += "\n" + muted.Render("i 导入  n 切换  t 测试  a 应用")
 	right := text.Bold(true).Render("上游出口") + "\n" +
 		"模式     " + m.status.Upstream.Mode + "\n" +
 		"代理     " + upstreamString(m.status.Upstream) + "\n" +
-		"探测     " + firstNonEmpty(m.status.Upstream.ProbeURL, "—") + "\n\n" +
-		text.Bold(true).Render("测试") + "\n" +
-		muted.Render("按 t 生成运行配置并调用引擎检查。")
+		"探测     " + firstNonEmpty(m.status.Upstream.ProbeURL, "—") + "\n\n" + saved
 	return renderPair(left, right, width, narrow)
 }
 
@@ -332,7 +415,7 @@ func (m *Model) dnsScreen(width int, narrow bool) string {
 		"  ├─ 私有 / 内网 → 原 DNS\n" +
 		"  ├─ 中国域名 → 国内 DNS\n" +
 		"  ├─ 广告域名 → reject DROP\n" +
-		"  └─ 海外 / 默认 → DoH → Trojan\n\n" +
+		"  └─ 海外 / 默认 → DoH → 节点\n\n" +
 		muted.Render("TUN "+dns.TUNAddress+" · dns_mode "+dns.Mode)
 	right := text.Bold(true).Render("系统 DNS") + "\n" +
 		"平台   " + m.status.Platform + "\n" +
@@ -389,7 +472,7 @@ func (m *Model) diagScreen(width int, narrow bool) string {
 }
 
 func (m *Model) keybar(width int) string {
-	keys := " 1-7 切换  r 刷新  t 测试  a 应用  m 模式  q 退出 "
+	keys := " 1-7 切换  r 刷新  t 测试  a 应用  i 导入  n 节点  m 模式  q 退出 "
 	if width < 90 {
 		keys = " 1-7 切换  r 刷新  q 退出 "
 	}

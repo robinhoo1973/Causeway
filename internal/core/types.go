@@ -1,6 +1,10 @@
 package core
 
-import "time"
+import (
+	"fmt"
+	"strings"
+	"time"
+)
 
 const Version = 1
 
@@ -169,6 +173,27 @@ type NodeView struct {
 	Flow      string    `json:"flow,omitempty"`
 	UUID      string    `json:"uuid,omitempty"`
 	Password  string    `json:"password"`
+	Active    bool      `json:"active,omitempty"`
+}
+
+// Key returns the stable library identity for a node.
+func (n Node) Key() string {
+	if strings.TrimSpace(n.Name) != "" {
+		return "name:" + n.Name
+	}
+	return fmt.Sprintf("%s:%s:%d", n.Protocol, n.Server, n.Port)
+}
+
+// Views returns masked views of the saved nodes, marking the active one.
+func (c *Config) NodeViews() []NodeView {
+	active := c.Node.Key()
+	views := make([]NodeView, 0, len(c.Nodes))
+	for _, node := range c.Nodes {
+		view := node.View()
+		view.Active = node.Key() == active
+		views = append(views, view)
+	}
+	return views
 }
 
 func (n Node) View() NodeView {
@@ -361,6 +386,7 @@ func DefaultDNSConfig() DNSConfig {
 type Config struct {
 	Version  int          `json:"version"`
 	Node     Node         `json:"node"`
+	Nodes    []Node       `json:"nodes,omitempty"`
 	Upstream Upstream     `json:"upstream"`
 	Split    SplitConfig  `json:"split"`
 	Bridge   BridgeConfig `json:"bridge"`
@@ -379,10 +405,28 @@ func DefaultConfig() Config {
 	}
 }
 
+func (c *Config) normalizeNodeLibrary() {
+	if c.Node.Server == "" && len(c.Nodes) > 0 {
+		c.Node = c.Nodes[0]
+	}
+	if c.Node.Server == "" {
+		return
+	}
+	key := c.Node.Key()
+	for index := range c.Nodes {
+		if c.Nodes[index].Key() == key {
+			c.Nodes[index] = c.Node
+			return
+		}
+	}
+	c.Nodes = append(c.Nodes, c.Node)
+}
+
 func (c *Config) Normalize() {
 	if c.Version == 0 {
 		c.Version = Version
 	}
+	c.normalizeNodeLibrary()
 	if c.Node.Protocol == "" && c.Node.Server != "" {
 		c.Node.Protocol = "trojan"
 	}
