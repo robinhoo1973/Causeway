@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1 - 2026-12-03
+
+- 修复 LAN 网关 TUN 探测把 Tailscale 等非 Causeway `tun` 接口误认为数据面接口。
+- 现在只接受 sing-box 路由表 2022 的默认接口，或 `tunN` / `causewayN` 命名。
+
 ## 0.4.0 - 2026-12-03
 
 LAN 网关。

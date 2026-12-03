@@ -15,6 +15,7 @@ import (
 )
 
 var tunRoute = regexp.MustCompile(`default\s+dev\s+(\S+)`)
+var causewayTUN = regexp.MustCompile(`^(tun[0-9]+|causeway[0-9]*)$`)
 
 func command(name string, args ...string) (string, error) {
 	path, err := exec.LookPath(name)
@@ -79,7 +80,10 @@ func FindTUN() string {
 		for _, line := range strings.Split(out, "\n") {
 			fields := strings.Fields(line)
 			if len(fields) >= 2 {
-				return strings.TrimSuffix(fields[1], ":")
+				name := strings.TrimSuffix(fields[1], ":")
+				if causewayTUN.MatchString(name) {
+					return name
+				}
 			}
 		}
 	}

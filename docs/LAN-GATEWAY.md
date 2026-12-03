@@ -1,6 +1,6 @@
 # Causeway LAN 网关
 
-状态：已实现（Linux MVP，Causeway 0.4.0）  
+状态：已实现（Linux MVP，Causeway 0.4.1）  
 适用设备：NanoPi R5S（NetworkManager WAN/LAN、br-lan、dnsmasq、nftables）  
 实现范围：Linux 完整支持；Windows/macOS 保留配置和状态接口，但规则安装返回“仅支持 Linux”。
 
@@ -186,7 +186,7 @@ ExecStart=/usr/bin/causeway dataplane
 
 本次按“至少 Linux”要求交付，Linux 已用网络命名空间客户端验证。
 
-## 9. 测试记录（NanoPi R5S，0.4.0）
+## 9. 测试记录（NanoPi R5S，0.4.1）
 
 在 Pi 上用隔离配置和本机 HTTP 节点测试，未写入生产节点：
 

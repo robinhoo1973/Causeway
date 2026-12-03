@@ -11,7 +11,7 @@ import (
 // time with:
 //
 //	-X github.com/robinhoo1973/causeway/internal/version.Version=x.y.z
-var Version = "0.4.0"
+var Version = "0.4.1"
 
 // Build is an optional build identifier. The default is derived from VCS
 // metadata (YYYYMMDD-shortSHA); a binary built outside a repository shows dev.
