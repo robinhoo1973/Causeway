@@ -106,6 +106,18 @@ CI 安装 Fyne 所需的 CGO/OpenGL/X11 开发库；arm64 deb 仍建议在目标
 - 停止服务后 tun0、策略路由和 DNS 接管均恢复。
 - 官方 sing-box 1.14.6 与内嵌版本在同一外部节点上表现一致；当时该外部节点的 TLS 中继返回非 TLS 数据，属于节点/链路问题，不作为内嵌回归。
 
+## 0.3.0 多节点验证
+
+在 pi 目标机（NanoPi-R5S，arm64，Debian 13）执行：
+
+- 从 OpenWrt Passwall 转换 39 个节点：3 个 VLESS、18 个 Trojan、15 个 TUIC、3 个 Hysteria2；4 个 SSR 和 1 个分流占位节点跳过。
+- `causeway nodes import` 一次导入 39 个节点，活动节点为 Passwall 的 TWN-RTY。
+- 39 个节点全部通过 `causeway test` 配置构造检查。
+- 实际连通性：TWN-RTY（VLESS Reality）、TWN-HY2、香港 TUIC 节点均返回 Google 204 / GitHub 200。
+- GUI 节点页显示节点库；GUI 选择节点并点击“切换并应用”后，活动节点与运行配置同步切换。
+- TUI 在 radxa 目标机完成两条链接导入、节点列表显示和 `n` 切换，配置中活动节点随之变化。
+- Web API `POST /api/nodes/activate` 与页面节点选择器工作正常。
+
 ## 安全注意
 
 测试不要提交真实节点 URL、密码、UUID、订阅链接或包含这些信息的截图。GUI/TUI 截图中应使用示例节点或脱敏数据。
