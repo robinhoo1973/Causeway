@@ -122,7 +122,8 @@ func dwmSet(hwnd uintptr, attr uint32, value unsafe.Pointer, size uint32) {
 
 func x11Available() bool               { return false }
 func stripNativeTitlebar(uintptr) bool { return false }
-func windowMinimize()                  {}
+func windowMinimize() bool             { return false }
+func windowRestore()                   {}
 func windowToggleMaximize()            {}
 func windowClose()                     {}
 func windowStartMove() bool            { return false }
