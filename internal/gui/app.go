@@ -111,25 +111,53 @@ func (ui *App) setupTray() {
 		return
 	}
 	show := fyne.NewMenuItem("显示主界面", func() {
-		ui.win.Show()
-		windowRestore()
-		ui.win.RequestFocus()
+		fyne.Do(func() { ui.restoreWindow() })
+	})
+	about := fyne.NewMenuItem("关于 Causeway", func() {
+		fyne.Do(func() { ui.showAbout() })
+	})
+	help := fyne.NewMenuItem("帮助", func() {
+		fyne.Do(func() { ui.showHelp() })
 	})
 	quit := fyne.NewMenuItem("退出 Causeway", func() {
 		fyne.Do(func() { ui.fyneApp.Quit() })
 	})
 	quit.IsQuit = true
-	desk.SetSystemTrayMenu(fyne.NewMenu("Causeway", show, fyne.NewMenuItemSeparator(), quit))
+	desk.SetSystemTrayMenu(fyne.NewMenu("Causeway", show, about, help, fyne.NewMenuItemSeparator(), quit))
 	desk.SetSystemTrayIcon(causewayIcon)
 	desk.SetSystemTrayWindow(ui.win)
 	ui.win.SetCloseIntercept(func() { ui.hideToTray() })
 }
 
 func (ui *App) hideToTray() {
-	if runtime.GOOS == "linux" && x11Available() && windowMinimize() {
-		return
-	}
 	ui.win.Hide()
+}
+
+func (ui *App) showAbout() {
+	ui.restoreWindow()
+	dialog.ShowInformation("关于 Causeway",
+		fmt.Sprintf("Causeway %s\n构建 %s\n\n嵌入式 sing-box %s\nGPL-3.0\n\nhttps://github.com/robinhoo1973/Causeway",
+			firstNonEmpty(ui.status.Version, "unknown"),
+			firstNonEmpty(ui.status.Build, "unknown"),
+			firstNonEmpty(ui.status.EngineVersion, "sing-box")),
+		ui.win)
+}
+
+func (ui *App) showHelp() {
+	ui.restoreWindow()
+	dialog.ShowInformation("Causeway 帮助",
+		"关闭窗口会隐藏到系统托盘；\n从托盘菜单“显示主界面”恢复，\n“退出 Causeway”才真正退出。\n\n常用入口：\n1 总览  2 节点  3 分流  4 DNS  5 桥接  6 LAN  7 诊断\n\n文档：项目 README 与 docs/ 目录。\nhttps://github.com/robinhoo1973/Causeway",
+		ui.win)
+}
+
+func (ui *App) restoreWindow() {
+	ui.win.Show()
+	windowRestore()
+	if content := ui.win.Content(); content != nil {
+		content.Refresh()
+		ui.win.Canvas().Refresh(content)
+	}
+	ui.win.RequestFocus()
 }
 
 func (ui *App) buildRoot() fyne.CanvasObject {
@@ -258,9 +286,9 @@ func (ui *App) buildStatusbar() fyne.CanvasObject {
 		statusText += " · " + versionText
 	}
 	left := muted(statusText)
-	quit := widget.NewButton("退出", func() { ui.fyneApp.Quit() })
-	quit.Importance = widget.LowImportance
-	right := container.NewHBox(muted("配置 "+ui.status.ConfigPath), quit)
+	hide := widget.NewButton("隐藏到托盘", func() { ui.hideToTray() })
+	hide.Importance = widget.LowImportance
+	right := container.NewHBox(muted("配置 "+ui.status.ConfigPath), hide)
 	bar := container.NewBorder(nil, nil, left, right)
 	bg := canvas.NewRectangle(colorPanel2)
 	return container.NewStack(bg, container.NewPadded(bar))

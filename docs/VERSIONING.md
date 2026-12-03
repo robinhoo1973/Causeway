@@ -2,11 +2,11 @@
 
 ## 版本号
 
-发布版本保存在仓库根目录的 `version.txt`，当前为 `0.4.4`。
+发布版本保存在仓库根目录的 `version.txt`，当前为 `0.4.5`。
 
 - `scripts/build-binary.sh` 读取 `version.txt`。
 - 可用 `VERSION=x.y.z` 临时覆盖。
-- Git tag 建议使用 `v<version>`，例如 `v0.4.4`。
+- Git tag 建议使用 `v<version>`，例如 `v0.4.5`。
 
 ## 构建号
 
@@ -40,8 +40,8 @@ YYYYMMDD-<7位提交SHA>
 示例：
 
 ```bash
-git tag v0.4.4-r1
-git push origin v0.4.4-r1
+git tag v0.4.5-r1
+git push origin v0.4.5-r1
 # 或
 gh workflow run release.yml --ref master
 ```
