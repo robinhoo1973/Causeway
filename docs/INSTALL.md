@@ -42,7 +42,7 @@ scripts/build-deb.sh arm64
 产物：
 
 ```
-dist/causeway_0.4.0_arm64.deb
+dist/causeway_0.4.5_arm64.deb
 ```
 
 包内文件：
@@ -57,7 +57,7 @@ dist/causeway_0.4.0_arm64.deb
 ## 安装
 
 ```bash
-sudo dpkg -i dist/causeway_0.4.0_arm64.deb
+sudo dpkg -i dist/causeway_0.4.5_arm64.deb
 ```
 
 首次配置：

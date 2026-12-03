@@ -84,7 +84,7 @@ Causeway 会记录网络指纹。再次回到同一网络时，自动套用对�
 Debian / arm64 安装包：
 
 ```bash
-sudo dpkg -i causeway_0.4.0_arm64.deb
+sudo dpkg -i causeway_0.4.5_arm64.deb
 ```
 
 首次配置：
