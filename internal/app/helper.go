@@ -122,6 +122,12 @@ func handleHelper(service *Service, request helperRequest) (any, error) {
 			return nil, err
 		}
 		return nil, service.SaveBridge(params)
+	case "lan.save":
+		var params core.LANGatewayConfig
+		if err := json.Unmarshal(request.Params, &params); err != nil {
+			return nil, err
+		}
+		return nil, service.SaveLANGateway(params)
 	case "dns.save":
 		var params core.DNSConfig
 		if err := json.Unmarshal(request.Params, &params); err != nil {

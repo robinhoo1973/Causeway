@@ -40,7 +40,7 @@ var (
 	chipMixed  = lipgloss.NewStyle().Foreground(lipgloss.Color("#e8c98f")).Background(lipgloss.Color("#211b12")).Padding(0, 1)
 )
 
-var screens = []string{"总览", "节点", "规则", "数据源", "DNS", "桥接", "诊断"}
+var screens = []string{"总览", "节点", "规则", "数据源", "DNS", "桥接", "LAN", "诊断"}
 
 type actionMsg struct {
 	text string
@@ -152,6 +152,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.screen = int(msg.String()[0] - '1')
 		case "7":
 			m.screen = 6
+		case "8":
+			m.screen = 7
 			m.busy = true
 			m.logs = "正在读取 causeway.service 日志…"
 			return m, func() tea.Msg {
@@ -195,6 +197,48 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.importing = true
 			m.importInput = ""
 			m.message = "粘贴节点链接，Enter 导入，Esc 取消"
+		case "e":
+			if m.screen != 6 {
+				break
+			}
+			cfg := core.DefaultLANGatewayConfig(m.status.DNS)
+			cfg.Enabled = true
+			cfg.Interfaces = m.status.LANGateway.Interfaces
+			cfg.CIDRs = m.status.LANGateway.CIDRs
+			cfg.NAT = m.status.LANGateway.NAT
+			cfg.FailMode = m.status.LANGateway.FailMode
+			cfg.DNS.Endpoint = m.status.DNS.DNSAddress
+			cfg.DNS.Port = 53
+			m.busy = true
+			return m, func() tea.Msg {
+				if err := m.svc.SaveLANGateway(cfg); err != nil {
+					return actionMsg{err: err}
+				}
+				result, err := m.svc.Apply()
+				if err != nil {
+					return actionMsg{err: err}
+				}
+				return actionMsg{text: "LAN 网关已启用 · " + result.Message}
+			}
+		case "d":
+			if m.screen != 6 {
+				break
+			}
+			cfg := core.DefaultLANGatewayConfig(m.status.DNS)
+			cfg.Enabled = false
+			cfg.Interfaces = m.status.LANGateway.Interfaces
+			cfg.CIDRs = m.status.LANGateway.CIDRs
+			cfg.NAT = m.status.LANGateway.NAT
+			cfg.FailMode = m.status.LANGateway.FailMode
+			cfg.DNS.Endpoint = m.status.DNS.DNSAddress
+			cfg.DNS.Port = 53
+			m.busy = true
+			return m, func() tea.Msg {
+				if err := m.svc.SaveLANGateway(cfg); err != nil {
+					return actionMsg{err: err}
+				}
+				return actionMsg{text: "LAN 网关已关闭，LAN 回直连"}
+			}
 		case "n":
 			if m.screen != 1 {
 				break
@@ -311,6 +355,8 @@ func (m *Model) body(width int) string {
 	case 5:
 		return m.bridgeScreen(contentWidth, narrow)
 	case 6:
+		return m.lanScreen(contentWidth, narrow)
+	case 7:
 		return m.diagScreen(contentWidth, narrow)
 	default:
 		return m.overviewScreen(contentWidth, narrow)
@@ -443,6 +489,35 @@ func (m *Model) bridgeScreen(width int, narrow bool) string {
 	return renderPair(left, right, width, narrow)
 }
 
+func (m *Model) lanScreen(width int, narrow bool) string {
+	lan := m.status.LANGateway
+	state := "未启用"
+	if lan.Enabled {
+		state = "规则未生效"
+		if lan.Healthy {
+			state = "运行正常"
+		}
+	}
+	left := text.Bold(true).Render("LAN 网关 · "+state) + "\n" +
+		"接口     " + firstNonEmpty(strings.Join(lan.Interfaces, ","), "—") + "\n" +
+		"CIDR     " + firstNonEmpty(strings.Join(lan.CIDRs, ","), "—") + "\n" +
+		"TUN      " + firstNonEmpty(lan.TUN, "未找到") + "\n" +
+		"DNS      " + firstNonEmpty(lan.DNSEndpoint, "—") + "\n" +
+		"NAT      " + firstNonEmpty(lan.NAT, "external") + "\n" +
+		"失败模式 " + firstNonEmpty(lan.FailMode, "open") + "\n" +
+		"规则     " + map[bool]string{true: "已安装", false: "未安装"}[lan.RulesInstalled] + "\n"
+	if lan.LastError != "" {
+		left += red.Render(lan.LastError) + "\n"
+	}
+	right := text.Bold(true).Render("说明") + "\n" +
+		"LAN 客户端经策略路由进入 TUN，" + "\n" +
+		"复用节点、分流与 DNS 接管。" + "\n\n" +
+		"DNS endpoint 只暴露给宿主转发器，" + "\n" +
+		"不抢占 LAN 53 端口。" + "\n\n" +
+		muted.Render("e 启用  d 关闭  r 刷新  a 应用")
+	return renderPair(left, right, width, narrow)
+}
+
 func (m *Model) diagScreen(width int, narrow bool) string {
 	var services []string
 	for _, service := range m.status.Services {
@@ -472,9 +547,9 @@ func (m *Model) diagScreen(width int, narrow bool) string {
 }
 
 func (m *Model) keybar(width int) string {
-	keys := " 1-7 切换  r 刷新  t 测试  a 应用  i 导入  n 节点  m 模式  q 退出 "
+	keys := " 1-8 切换  r 刷新  t 测试  a 应用  i 导入  n 节点  m 模式  q 退出 "
 	if width < 90 {
-		keys = " 1-7 切换  r 刷新  q 退出 "
+		keys = " 1-8 切换  r 刷新  q 退出 "
 	}
 	return faint.Render(keys)
 }

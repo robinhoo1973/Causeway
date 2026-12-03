@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.0 - 2026-12-03
+
+LAN 网关。
+
+- 新增 `lan_gateway` 配置：接口、LAN CIDR、bypass CIDR、NAT、fail mode、DNS endpoint。
+- Linux 使用 nftables mark + 独立路由表把 LAN 转发流量送入现有 TUN，复用节点、分流与 DNS。
+- 新增 `causeway lan enable|disable|status|apply|cleanup`。
+- systemd 启停自动安装/清理规则；默认 fail-open。
+- GUI 增加“LAN 网关”页；TUI 增加 LAN 页和 `e`/`d` 开关；Web 增加 `/api/lan/save`。
+- Windows/macOS 显示为暂不支持，功能至少完整支持 Linux。
+
 ## 0.3.1 - 2026-12-03
 
 关闭到托盘。

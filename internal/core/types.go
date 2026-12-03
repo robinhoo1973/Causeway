@@ -383,25 +383,90 @@ func DefaultDNSConfig() DNSConfig {
 	}
 }
 
+type LANGatewayDNS struct {
+	Mode     string `json:"mode"`
+	Endpoint string `json:"endpoint"`
+	Port     int    `json:"port"`
+}
+
+type LANGatewayConfig struct {
+	Enabled        bool          `json:"enabled"`
+	Interfaces     []string      `json:"interfaces"`
+	CIDRs          []string      `json:"cidrs"`
+	BypassCIDRs    []string      `json:"bypass_cidrs"`
+	NAT            string        `json:"nat"` // external | auto | none
+	DNS            LANGatewayDNS `json:"dns"`
+	FailMode       string        `json:"fail_mode"` // open | closed
+	IPv6           bool          `json:"ipv6"`
+	AllowProxyPort bool          `json:"allow_proxy_port"`
+}
+
+func DefaultLANGatewayConfig(dns DNSConfig) LANGatewayConfig {
+	endpoint := dns.DNSAddress
+	if endpoint == "" {
+		endpoint = "172.19.0.2"
+	}
+	return LANGatewayConfig{
+		Interfaces: []string{"br-lan"},
+		CIDRs:      []string{"192.168.50.0/24"},
+		BypassCIDRs: []string{
+			"192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12",
+			"169.254.0.0/16", "224.0.0.0/4", "240.0.0.0/4",
+		},
+		NAT: "external", FailMode: "open",
+		DNS: LANGatewayDNS{Mode: "external", Endpoint: endpoint, Port: 53},
+	}
+}
+
 type Config struct {
-	Version  int          `json:"version"`
-	Node     Node         `json:"node"`
-	Nodes    []Node       `json:"nodes,omitempty"`
-	Upstream Upstream     `json:"upstream"`
-	Split    SplitConfig  `json:"split"`
-	Bridge   BridgeConfig `json:"bridge"`
-	DNS      DNSConfig    `json:"dns"`
-	Sources  SourceConfig `json:"sources"`
+	Version    int              `json:"version"`
+	Node       Node             `json:"node"`
+	Nodes      []Node           `json:"nodes,omitempty"`
+	Upstream   Upstream         `json:"upstream"`
+	Split      SplitConfig      `json:"split"`
+	Bridge     BridgeConfig     `json:"bridge"`
+	DNS        DNSConfig        `json:"dns"`
+	LANGateway LANGatewayConfig `json:"lan_gateway"`
+	Sources    SourceConfig     `json:"sources"`
 }
 
 func DefaultConfig() Config {
 	return Config{
-		Version:  Version,
-		Upstream: DefaultUpstream(),
-		Split:    DefaultSplitConfig(),
-		Bridge:   DefaultBridgeConfig(),
-		DNS:      DefaultDNSConfig(),
-		Sources:  DefaultSourceConfig(),
+		Version:    Version,
+		Upstream:   DefaultUpstream(),
+		Split:      DefaultSplitConfig(),
+		Bridge:     DefaultBridgeConfig(),
+		DNS:        DefaultDNSConfig(),
+		LANGateway: DefaultLANGatewayConfig(DefaultDNSConfig()),
+		Sources:    DefaultSourceConfig(),
+	}
+}
+
+func (c *Config) normalizeLANGateway() {
+	defaults := DefaultLANGatewayConfig(c.DNS)
+	if len(c.LANGateway.Interfaces) == 0 {
+		c.LANGateway.Interfaces = defaults.Interfaces
+	}
+	if len(c.LANGateway.CIDRs) == 0 {
+		c.LANGateway.CIDRs = defaults.CIDRs
+	}
+	if len(c.LANGateway.BypassCIDRs) == 0 {
+		c.LANGateway.BypassCIDRs = defaults.BypassCIDRs
+	}
+	if c.LANGateway.NAT == "" {
+		c.LANGateway.NAT = defaults.NAT
+	}
+	if c.LANGateway.FailMode == "" {
+		c.LANGateway.FailMode = defaults.FailMode
+	}
+	if c.LANGateway.DNS.Mode == "" {
+		c.LANGateway.DNS.Mode = defaults.DNS.Mode
+	}
+	if c.LANGateway.DNS.Port == 0 {
+		c.LANGateway.DNS.Port = defaults.DNS.Port
+	}
+	if c.LANGateway.DNS.Endpoint == "" {
+		c.LANGateway.DNS.Endpoint = defaults.DNS.Endpoint
 	}
 }
 
@@ -426,6 +491,7 @@ func (c *Config) Normalize() {
 	if c.Version == 0 {
 		c.Version = Version
 	}
+	c.normalizeLANGateway()
 	c.normalizeNodeLibrary()
 	if c.Node.Protocol == "" && c.Node.Server != "" {
 		c.Node.Protocol = "trojan"

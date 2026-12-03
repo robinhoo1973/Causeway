@@ -18,6 +18,7 @@ type Backend interface {
 	SaveSplit(core.SplitConfig) error
 	SaveBridge(core.BridgeConfig) error
 	SaveDNS(core.DNSConfig) error
+	SaveLANGateway(core.LANGatewayConfig) error
 	SaveSources(core.SourceConfig) error
 	Apply() (ApplyResult, error)
 	StopService() error

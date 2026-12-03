@@ -48,6 +48,7 @@ var pageMeta = map[string]struct{ title, desc string }{
 	"rules":       {"五模式、有序流程与用户策略", "模式固定、首个命中、用户策略分代理/直连/拦截三组；保存与应用分离。"},
 	"dns":         {"DNS 由本机接管并按规则分流", "TUN 捕获 53/853；国内直连、海外走 Trojan、广告域名 DROP。"},
 	"bridge":      {"自动识别网络，按模式应用策略", "公司 / 家庭 / 酒店 / 未知四种模式各自配置出口、DNS、门户与回退。"},
+	"lan":         {"让 LAN 设备共享 Causeway 通路", "LAN 网关用策略路由把 br-lan 客户端送进 TUN；默认关闭、fail-open。"},
 	"diagnostics": {"服务状态与运行记录", "守护进程统一管理系统服务与运行配置；失败保留现场。"},
 }
 
@@ -93,6 +94,8 @@ func Run() error {
 		case fyne.Key5:
 			ui.showPage("bridge")
 		case fyne.Key6:
+			ui.showPage("lan")
+		case fyne.Key7:
 			ui.showPage("diagnostics")
 		}
 	})
@@ -210,6 +213,7 @@ func (ui *App) buildSidebar() fyne.CanvasObject {
 		{"rules", "分流规则", theme.ListIcon()},
 		{"dns", "DNS 接管", theme.SearchIcon()},
 		{"bridge", "网络桥接", theme.SettingsIcon()},
+		{"lan", "LAN 网关", theme.StorageIcon()},
 		{"diagnostics", "诊断日志", theme.InfoIcon()},
 	}
 	nav := container.NewVBox(vSpace(8))
@@ -291,6 +295,8 @@ func (ui *App) buildPage() fyne.CanvasObject {
 		page = ui.pageDNS()
 	case "bridge":
 		page = ui.pageBridge()
+	case "lan":
+		page = ui.pageLAN()
 	case "diagnostics":
 		page = ui.pageDiagnostics()
 	default:

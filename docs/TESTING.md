@@ -118,6 +118,20 @@ CI 安装 Fyne 所需的 CGO/OpenGL/X11 开发库；arm64 deb 仍建议在目标
 - TUI 在 radxa 目标机完成两条链接导入、节点列表显示和 `n` 切换，配置中活动节点随之变化。
 - Web API `POST /api/nodes/activate` 与页面节点选择器工作正常。
 
+## 0.4.0 LAN 网关验证
+
+在 NanoPi R5S（Debian 13，arm64）上使用隔离配置和本机 HTTP 节点验证：
+
+- 建立 `lanprobe` network namespace + veth 接入 `br-lan`，客户端 `192.168.50.200/24`，网关 `192.168.50.1`。
+- LAN 客户端访问路由器自身：`ping 192.168.50.1` 通，未被策略路由劫持。
+- LAN 客户端访问外部 HTTPS：HTTP 200，经 `br-lan → mark 0x1 → table 1001 → tun0 → 节点`。
+- LAN 客户端向 `172.19.0.2:53` 查询：DNS `rcode 0`，接管有效。
+- `fail_mode=closed` 清理后 guard 表阻断 LAN 转发，外部请求返回 000。
+- cleanup 后无 `causeway_lan*` nft 表、无 `fwmark 0x1` ip rule、表 1001 无残留路由，tun0 消失。
+- 生产配置未被测试节点污染；测试后服务停止、节点仍为 0。
+
+限制：Windows/macOS 仅保留配置/状态接口，规则安装返回“仅支持 Linux”；IPv6 和 `dns.mode=listen` 尚未实现。
+
 ## 安全注意
 
 测试不要提交真实节点 URL、密码、UUID、订阅链接或包含这些信息的截图。GUI/TUI 截图中应使用示例节点或脱敏数据。

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/robinhoo1973/causeway/internal/app"
+	"github.com/robinhoo1973/causeway/internal/core"
 )
 
 //go:embed index.html
@@ -34,6 +35,7 @@ func Run(addr string) error {
 	mux.HandleFunc("/api/node/import", server.importNode)
 	mux.HandleFunc("/api/node/test", server.testNode)
 	mux.HandleFunc("/api/nodes/activate", server.activateNode)
+	mux.HandleFunc("/api/lan/save", server.saveLAN)
 	mux.HandleFunc("/api/apply", server.apply)
 	mux.HandleFunc("/api/sources/update", server.updateSources)
 	mux.HandleFunc("/api/network/detect", server.detectNetwork)
@@ -108,6 +110,23 @@ func (s *Server) activateNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "node": view})
+}
+
+func (s *Server) saveLAN(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var cfg core.LANGatewayConfig
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&cfg); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := s.svc.SaveLANGateway(cfg); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "lan_gateway": s.svc.Status().LANGateway})
 }
 
 func (s *Server) testNode(w http.ResponseWriter, r *http.Request) {

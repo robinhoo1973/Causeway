@@ -13,6 +13,7 @@ cmd/causeway
 
 internal/core               配置模型、URL 解析、sing-box 配置生成
 internal/dataplane          内嵌 sing-box 启动、检查与 Geo 数据导出
+internal/langateway         Linux LAN 转发标记、策略路由与清理
 internal/app                Service、Backend、Remote、数据源、DNS、网络探测
 internal/gui                Fyne 桌面界面
 internal/tui                Bubble Tea 终端界面
@@ -38,9 +39,13 @@ curl/日志/配置中不会记录 askpass 密码。sudo 免密时不会弹出 as
 `causeway.service` 执行：
 
 ```
+/usr/bin/causeway lan cleanup
 /usr/bin/causeway runtime
 /usr/bin/causeway dataplane
+/usr/bin/causeway lan apply
 ```
+
+LAN 网关启用时，`lan apply` 安装 nft mark、ip rule 和独立路由表；`lan cleanup` 在停止/启动前清理。
 
 运行配置包含：
 

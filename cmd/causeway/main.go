@@ -18,6 +18,7 @@ import (
 	"github.com/robinhoo1973/causeway/internal/core"
 	"github.com/robinhoo1973/causeway/internal/dataplane"
 	"github.com/robinhoo1973/causeway/internal/gui"
+	"github.com/robinhoo1973/causeway/internal/langateway"
 	"github.com/robinhoo1973/causeway/internal/platform"
 	"github.com/robinhoo1973/causeway/internal/tui"
 	"github.com/robinhoo1973/causeway/internal/version"
@@ -196,6 +197,8 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Printf("%s · %s · %s\n", state.Mode.Label(), state.Fingerprint, state.Detail)
+	case "lan":
+		runLAN(svc)
 	case "dataplane":
 		path := os.Getenv("CAUSEWAY_RUNTIME_CONFIG")
 		if path == "" {
@@ -236,8 +239,113 @@ usage:
   causeway nodes
   causeway nodes import <nodes.json>
   causeway use <node-name> [--apply]
+  causeway lan enable --interface br-lan --cidr 192.168.50.0/24
+  causeway lan disable
+  causeway lan status [--json]
   causeway dataplane
   causeway version`)
+}
+
+func runLAN(svc *app.Service) {
+	if len(os.Args) < 3 {
+		fmt.Fprintln(os.Stderr, "usage: causeway lan enable|disable|status|apply|cleanup [options]")
+		os.Exit(2)
+	}
+	switch os.Args[2] {
+	case "status":
+		status := svc.LANGatewayStatus()
+		if len(os.Args) > 3 && os.Args[3] == "--json" {
+			data, _ := json.MarshalIndent(status, "", "  ")
+			fmt.Println(string(data))
+			return
+		}
+		fmt.Printf("enabled: %v\nhealthy: %v\ninterfaces: %s\ncidrs: %s\ntun: %s\ndns: %s\nnat: %s\nfail_mode: %s\nrules: %v\nip_forward: %v\n",
+			status.Enabled, status.Healthy, strings.Join(status.Interfaces, ","), strings.Join(status.CIDRs, ","),
+			status.TUN, status.DNSEndpoint, status.NAT, status.FailMode, status.RulesInstalled, status.IPForward)
+		if status.LastError != "" {
+			fmt.Println("last_error:", status.LastError)
+		}
+	case "enable":
+		cfg := svc.Config().LANGateway
+		cfg.Enabled = true
+		for index := 3; index < len(os.Args); index++ {
+			switch os.Args[index] {
+			case "--interface":
+				index++
+				if index < len(os.Args) {
+					cfg.Interfaces = strings.Split(os.Args[index], ",")
+				}
+			case "--cidr":
+				index++
+				if index < len(os.Args) {
+					cfg.CIDRs = strings.Split(os.Args[index], ",")
+				}
+			case "--nat":
+				index++
+				if index < len(os.Args) {
+					cfg.NAT = os.Args[index]
+				}
+			case "--fail-open":
+				cfg.FailMode = "open"
+			case "--fail-closed":
+				cfg.FailMode = "closed"
+			case "--dns-endpoint":
+				index++
+				if index < len(os.Args) {
+					cfg.DNS.Endpoint = os.Args[index]
+				}
+			case "--allow-proxy-port":
+				cfg.AllowProxyPort = true
+			default:
+				fmt.Fprintln(os.Stderr, "未知参数:", os.Args[index])
+				os.Exit(2)
+			}
+		}
+		if err := svc.SaveLANGateway(cfg); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		result, err := svc.Apply()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "LAN 网关配置已保存，但应用失败："+err.Error())
+			os.Exit(1)
+		}
+		status := svc.LANGatewayStatus()
+		fmt.Printf("LAN 网关已启用 · %s · %s\n%s\n", result.Message, langatewayEndpoint(status), status.TUN)
+	case "disable":
+		cfg := svc.Config().LANGateway
+		cfg.Enabled = false
+		if err := svc.SaveLANGateway(cfg); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		if err := svc.CleanupLANGateway(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("LAN 网关已关闭")
+	case "apply":
+		status, err := svc.ApplyLANGateway()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		if status.Enabled {
+			fmt.Printf("LAN 网关规则已安装 · %s · %s\n", langatewayEndpoint(status), status.TUN)
+		}
+	case "cleanup":
+		if err := svc.CleanupLANGateway(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	default:
+		fmt.Fprintln(os.Stderr, "usage: causeway lan enable|disable|status|apply|cleanup")
+		os.Exit(2)
+	}
+}
+
+func langatewayEndpoint(status langateway.Status) string {
+	return status.DNSEndpoint
 }
 
 func runDaemon(svc *app.Service) {
@@ -282,7 +390,7 @@ func requireRoot(command string) {
 		return
 	}
 	switch command {
-	case "import", "apply", "sources", "network", "migrate", "daemon", "test", "dataplane", "nodes", "use":
+	case "import", "apply", "sources", "network", "migrate", "daemon", "test", "dataplane", "nodes", "use", "lan":
 		fmt.Fprintln(os.Stderr, "需要 root 权限：sudo causeway "+command)
 		if command == "gui" {
 			fmt.Fprintln(os.Stderr, "GUI 保留显示环境：sudo -E causeway gui")

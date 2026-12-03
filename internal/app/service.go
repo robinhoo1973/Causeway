@@ -13,6 +13,7 @@ import (
 	"github.com/robinhoo1973/causeway/internal/config"
 	"github.com/robinhoo1973/causeway/internal/core"
 	"github.com/robinhoo1973/causeway/internal/dataplane"
+	"github.com/robinhoo1973/causeway/internal/langateway"
 	"github.com/robinhoo1973/causeway/internal/platform"
 	appversion "github.com/robinhoo1973/causeway/internal/version"
 )
@@ -38,6 +39,7 @@ type ServiceStatus struct {
 	Bridge         core.BridgeConfig       `json:"bridge"`
 	NetworkMode    core.NetworkMode        `json:"network_mode"`
 	DNS            core.DNSConfig          `json:"dns"`
+	LANGateway     langateway.Status       `json:"lan_gateway"`
 	Sources        core.SourceConfig       `json:"sources"`
 	Services       []platform.ServiceState `json:"services"`
 	RuntimePath    string                  `json:"runtime_path"`
@@ -86,12 +88,26 @@ func (s *Service) Status() ServiceStatus {
 	version := "sing-box " + dataplane.EmbeddedVersion
 	mode := s.NetworkMode()
 	services := s.serviceStates()
+	lanStatus := langateway.Inspect(cfg.LANGateway, cfg.DNS)
+	if lanStatus.Enabled {
+		if cfg.Node.Server == "" {
+			lanStatus.Healthy = false
+			lanStatus.LastError = "未配置节点"
+		} else {
+			for _, service := range services {
+				if service.Name == "causeway.service" && !service.OK {
+					lanStatus.Healthy = false
+					lanStatus.LastError = "causeway.service 未运行"
+				}
+			}
+		}
+	}
 	return ServiceStatus{
 		Version: appversion.Version, Build: appversion.BuildNumber(),
 		Platform: platform.Label(), Engine: engine, EngineVersion: version,
 		Node: cfg.Node.View(), Nodes: cfg.NodeViews(), NodeConfigured: cfg.Node.Server != "",
 		Upstream: cfg.Upstream, Split: cfg.Split, Bridge: cfg.Bridge,
-		NetworkMode: mode, DNS: cfg.DNS, Sources: cfg.Sources,
+		NetworkMode: mode, DNS: cfg.DNS, LANGateway: lanStatus, Sources: cfg.Sources,
 		Services:    services,
 		RuntimePath: s.Store.Paths.Runtime("config.json"),
 		ConfigPath:  s.Store.Paths.ConfigFile(),
@@ -257,6 +273,61 @@ func (s *Service) SaveNode(node core.Node) (core.NodeView, error) {
 		return core.NodeView{}, err
 	}
 	return node.View(), nil
+}
+
+// LANGatewayStatus returns the current LAN gateway inspection result.
+func (s *Service) LANGatewayStatus() langateway.Status {
+	cfg := s.Config()
+	status := langateway.Inspect(cfg.LANGateway, cfg.DNS)
+	if status.Enabled {
+		if cfg.Node.Server == "" {
+			status.Healthy = false
+			status.LastError = "未配置节点"
+		}
+		if service := s.dataPlaneState(); !service.OK {
+			status.Healthy = false
+			status.LastError = "causeway.service 未运行"
+		}
+	}
+	return status
+}
+
+// SaveLANGateway validates and saves the LAN gateway configuration.
+func (s *Service) SaveLANGateway(gateway core.LANGatewayConfig) error {
+	if err := langateway.Validate(gateway, s.Config().DNS); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.cfg.LANGateway = gateway
+	if err := s.Store.Save(s.cfg); err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	s.mu.Unlock()
+	if !gateway.Enabled {
+		return langateway.Cleanup(gateway)
+	}
+	return nil
+}
+
+// ApplyLANGateway installs or removes the LAN gateway rules for the running
+// data plane. It is idempotent and is called by the systemd unit.
+func (s *Service) ApplyLANGateway() (langateway.Status, error) {
+	cfg := s.Config()
+	if !cfg.LANGateway.Enabled {
+		return langateway.Inspect(cfg.LANGateway, cfg.DNS), langateway.Cleanup(cfg.LANGateway)
+	}
+	if tun := langateway.WaitForTUN(15 * time.Second); tun == "" {
+		status := langateway.Inspect(cfg.LANGateway, cfg.DNS)
+		status.LastError = "等待 TUN 接口超时"
+		return status, fmt.Errorf("LAN 网关启动失败：等待 TUN 接口超时")
+	}
+	return langateway.Apply(cfg.LANGateway, cfg.DNS)
+}
+
+func (s *Service) CleanupLANGateway() error {
+	cfg := s.Config()
+	return langateway.Cleanup(cfg.LANGateway)
 }
 
 func (s *Service) SaveUpstream(up core.Upstream) error {

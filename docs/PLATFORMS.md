@@ -4,11 +4,11 @@
 
 | 平台 | 界面 | 数据面 | 权限 |
 |---|---|---|---|
-| Linux | GUI / TUI / Web | systemd + 内嵌 sing-box TUN | 普通用户 + sudo askpass |
+| Linux | GUI / TUI / Web | systemd + 内嵌 sing-box TUN；LAN 网关 | 普通用户 + sudo askpass |
 | Windows | GUI / TUI / Web | 进程管理 + 内嵌 sing-box TUN | UAC 提权 |
 | macOS | GUI / TUI / Web | 进程管理 + 内嵌 sing-box TUN | 普通用户 + sudo askpass |
 
-Linux 已做完整端到端测试；Windows/macOS 适配层已加入，非 GUI 包通过交叉编译检查，GUI 需要对应平台 CGO 工具链。`.github/workflows/platform-build.yml` 会在 macOS/Windows runner 上构建原生二进制；当前开发主机不是 Windows/macOS，仍需在对应系统做真机连通性验收。
+Linux 已做完整端到端测试；LAN 网关（nftables + 策略路由）仅在 Linux 实现。Windows/macOS 适配层已加入，非 GUI 包通过交叉编译检查，GUI 需要对应平台 CGO 工具链。`.github/workflows/platform-build.yml` 会在 macOS/Windows runner 上构建原生二进制；当前开发主机不是 Windows/macOS，仍需在对应系统做真机连通性验收。
 
 ## Windows
 

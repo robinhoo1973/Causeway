@@ -22,6 +22,7 @@ Causeway 是一个面向桌面和小型网络环境的网络通路控制台：�
 - **节点**：Trojan、VLESS、VMess、Shadowsocks、Hysteria2、TUIC、SOCKS、HTTP；保存多个节点后可一键切换。
 - **分流**：智能分流、代理境外、海外旅行、全局代理、流量直连五种模式。
 - **网络场景**：公司、家庭、酒店旅馆、未知网络四套策略。
+- **LAN 网关**：Linux 上让 br-lan 客户端透明共享节点、分流与 DNS；默认关闭、fail-open。
 - **DNS 接管**：本机接管 DNS，国内直连、海外走节点、广告域名拦截。
 - **规则数据源**：同一类别的多个来源自动合并去重；内容没变化时不会反复改写规则。
 - **诊断**：服务状态、运行日志、站点连通性、DNS 泄漏检查。
@@ -83,7 +84,7 @@ Causeway 会记录网络指纹。再次回到同一网络时，自动套用对�
 Debian / arm64 安装包：
 
 ```bash
-sudo dpkg -i causeway_0.3.0_arm64.deb
+sudo dpkg -i causeway_0.4.0_arm64.deb
 ```
 
 首次配置：
@@ -146,6 +147,7 @@ sing-box 1.14 已移除 ShadowsocksR，因此不支持 `ssr://` 链接。
 - [配置参考](docs/CONFIGURATION.md)
 - [架构与权限模型](docs/ARCHITECTURE.md)
 - [平台支持](docs/PLATFORMS.md)
+- [LAN 网关](docs/LAN-GATEWAY.md)
 - [版本与发布](docs/VERSIONING.md)
 - [测试与验证](docs/TESTING.md)
 - [安全说明](SECURITY.md)

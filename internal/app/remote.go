@@ -196,6 +196,10 @@ func (r *Remote) SaveDNS(dns core.DNSConfig) error {
 	return r.call("dns.save", dns, nil)
 }
 
+func (r *Remote) SaveLANGateway(gateway core.LANGatewayConfig) error {
+	return r.call("lan.save", gateway, nil)
+}
+
 func (r *Remote) SaveSources(sources core.SourceConfig) error {
 	return r.call("sources.save", sources, nil)
 }
