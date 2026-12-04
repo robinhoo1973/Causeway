@@ -74,7 +74,7 @@ TARROOT="$OUT/tarroot"
 rm -rf "$TARROOT"; mkdir -p "$TARROOT"
 ditto "$APP" "$TARROOT/Causeway.app"
 cp "$BIN" "$TARROOT/causeway"
-cp README.md LICENSE NOTICE.md build-info.json "$TARROOT/"
+cp README.md LICENSE NOTICE.md "$OUT/build-info.json" "$TARROOT/"
 tar -czf "$OUT/causeway_${VERSION}-r${BUILD}_macos_${ARCH}.tar.gz" -C "$TARROOT" .
-rm -rf "$TARROOT" build-info.json
+rm -rf "$TARROOT" "$OUT/build-info.json"
 printf 'built macOS packages for %s\n' "$ARCH"
