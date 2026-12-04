@@ -2,7 +2,9 @@ package app
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -10,16 +12,65 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/robinhoo1973/causeway/internal/core"
 )
 
+// Remote talks to the privileged helper over its stdin/stdout. Requests carry
+// IDs, so slow calls (rule downloads, apply) never block status refreshes.
 type Remote struct {
-	mu     sync.Mutex
-	cmd    *exec.Cmd
-	stdin  io.WriteCloser
-	stdout *bufio.Reader
-	stderr *strings.Builder
+	cmd       *exec.Cmd
+	stdin     io.WriteCloser
+	writeMu   sync.Mutex
+	pendingMu sync.Mutex
+	pending   map[uint64]chan helperResponse
+	nextID    atomic.Uint64
+	done      chan struct{} // closed when the helper's stdout ends
+	doneErr   error
+	exited    chan struct{} // closed after cmd.Wait returns
+	stderr    *tailBuffer
+	closeOnce sync.Once
+}
+
+const (
+	remoteDefaultTimeout = 2 * time.Minute
+	// The first request waits for the user to authenticate with sudo/pkexec.
+	remoteAuthTimeout    = 5 * time.Minute
+	remoteSourcesTimeout = 11 * time.Minute
+	remoteStderrLimit    = 8 << 10
+)
+
+func remoteTimeout(method string) time.Duration {
+	if method == "sources.refresh" {
+		return remoteSourcesTimeout
+	}
+	return remoteDefaultTimeout
+}
+
+// tailBuffer keeps the last max bytes written to it; it is safe for the
+// concurrent writes done by os/exec and reads done by callers.
+type tailBuffer struct {
+	mu   sync.Mutex
+	data []byte
+	max  int
+}
+
+func (b *tailBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.data = append(b.data, p...)
+	if len(b.data) > b.max {
+		b.data = append([]byte(nil), b.data[len(b.data)-b.max:]...)
+	}
+	return len(p), nil
+}
+
+func (b *tailBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return string(b.data)
 }
 
 func NewRemote() (*Remote, error) {
@@ -30,6 +81,7 @@ func NewRemote() (*Remote, error) {
 	args := []string{}
 	command := ""
 	extraEnv := []string{}
+	askpassDir := ""
 	if override := os.Getenv("CAUSEWAY_HELPER_CMD"); override != "" {
 		fields := strings.Fields(override)
 		if len(fields) == 0 {
@@ -48,12 +100,13 @@ func NewRemote() (*Remote, error) {
 			}
 		}
 		if _, err := os.Stat(askpass); err != nil {
-			dir, err := os.MkdirTemp("", "causeway-askpass-")
+			askpassDir, err = os.MkdirTemp("", "causeway-askpass-")
 			if err != nil {
 				return nil, err
 			}
-			askpass = dir + "/causeway-askpass"
+			askpass = filepath.Join(askpassDir, "causeway-askpass")
 			if err := os.Symlink(exe, askpass); err != nil {
+				_ = os.RemoveAll(askpassDir)
 				return nil, err
 			}
 		}
@@ -63,9 +116,15 @@ func NewRemote() (*Remote, error) {
 	} else {
 		return nil, fmt.Errorf("未找到 sudo/pkexec；无法请求管理员权限")
 	}
+	if askpassDir != "" {
+		// sudo only needs the askpass link while authenticating, which
+		// completes before the first response arrives.
+		defer os.RemoveAll(askpassDir)
+	}
 	args = append(args, exe, "helper")
 	cmd := exec.Command(command, args...)
 	cmd.Env = append(os.Environ(), extraEnv...)
+	cmd.WaitDelay = 2 * time.Second
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -74,26 +133,79 @@ func NewRemote() (*Remote, error) {
 	if err != nil {
 		return nil, err
 	}
-	stderr := &strings.Builder{}
+	stderr := &tailBuffer{max: remoteStderrLimit}
 	cmd.Stderr = stderr
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("启动特权后端失败: %w", err)
 	}
-	remote := &Remote{
-		cmd: cmd, stdin: stdin, stdout: bufio.NewReader(stdout), stderr: stderr,
-	}
+	remote := newRemoteConn(stdin, stdout, stderr)
+	remote.cmd = cmd
+	go func() {
+		<-remote.done
+		_ = cmd.Wait()
+		close(remote.exited)
+	}()
 	var status ServiceStatus
-	if err := remote.call("status", nil, &status); err != nil {
+	if err := remote.callTimeout("status", nil, &status, remoteAuthTimeout); err != nil {
 		_ = remote.Close()
 		return nil, err
 	}
 	return remote, nil
 }
 
+// newRemoteConn wires a client to a helper's pipes and starts the reader.
+func newRemoteConn(stdin io.WriteCloser, stdout io.Reader, stderr *tailBuffer) *Remote {
+	if stderr == nil {
+		stderr = &tailBuffer{max: remoteStderrLimit}
+	}
+	r := &Remote{
+		stdin: stdin, stderr: stderr,
+		pending: map[uint64]chan helperResponse{},
+		done:    make(chan struct{}),
+		exited:  make(chan struct{}),
+	}
+	go r.readLoop(stdout)
+	return r
+}
+
+func (r *Remote) readLoop(stdout io.Reader) {
+	reader := bufio.NewReaderSize(stdout, 64<<10)
+	var err error
+	for {
+		line, readErr := reader.ReadBytes('\n')
+		if len(bytes.TrimSpace(line)) > 0 {
+			var response helperResponse
+			if json.Unmarshal(line, &response) == nil {
+				r.deliver(response)
+			}
+		}
+		if readErr != nil {
+			err = readErr
+			break
+		}
+	}
+	r.pendingMu.Lock()
+	r.doneErr = err
+	close(r.done)
+	r.pendingMu.Unlock()
+}
+
+func (r *Remote) deliver(response helperResponse) {
+	r.pendingMu.Lock()
+	ch := r.pending[response.ID]
+	delete(r.pending, response.ID)
+	r.pendingMu.Unlock()
+	if ch != nil {
+		ch <- response
+	}
+}
+
 func (r *Remote) call(method string, params, result any) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	request := helperRequest{Method: method}
+	return r.callTimeout(method, params, result, remoteTimeout(method))
+}
+
+func (r *Remote) callTimeout(method string, params, result any, timeout time.Duration) error {
+	request := helperRequest{ID: r.nextID.Add(1), Method: method}
 	if params != nil {
 		data, err := json.Marshal(params)
 		if err != nil {
@@ -105,22 +217,52 @@ func (r *Remote) call(method string, params, result any) error {
 	if err != nil {
 		return err
 	}
-	if _, err := r.stdin.Write(append(data, '\n')); err != nil {
-		return r.helperError(err)
+	if len(data) > helperMaxLine {
+		return &Error{Code: CodeInvalid, Message: fmt.Sprintf("请求超过 %d 字节，未发送", helperMaxLine)}
 	}
-	line, err := r.stdout.ReadBytes('\n')
+	ch := make(chan helperResponse, 1)
+	r.pendingMu.Lock()
+	select {
+	case <-r.done:
+		r.pendingMu.Unlock()
+		return r.helperError(r.doneErr)
+	default:
+	}
+	r.pending[request.ID] = ch
+	r.pendingMu.Unlock()
+	defer func() {
+		r.pendingMu.Lock()
+		delete(r.pending, request.ID)
+		r.pendingMu.Unlock()
+	}()
+	r.writeMu.Lock()
+	_, err = r.stdin.Write(append(data, '\n'))
+	r.writeMu.Unlock()
 	if err != nil {
 		return r.helperError(err)
 	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
 	var response helperResponse
-	if err := json.Unmarshal(line, &response); err != nil {
-		return fmt.Errorf("后端响应无效: %w", err)
+	select {
+	case response = <-ch:
+	case <-r.done:
+		select {
+		case response = <-ch:
+		default:
+			return r.helperError(r.doneErr)
+		}
+	case <-timer.C:
+		return &Error{Code: CodeUnavailable, Message: fmt.Sprintf("特权后端在 %s 内没有响应（%s）", timeout, method)}
 	}
 	if !response.OK {
 		if response.Error == "" {
 			response.Error = "未知错误"
 		}
-		return fmt.Errorf("%s", response.Error)
+		if response.Code == "" {
+			response.Code = CodeInternal
+		}
+		return &Error{Code: response.Code, Field: response.Field, Message: response.Error}
 	}
 	if result != nil && len(response.Result) > 0 {
 		if err := json.Unmarshal(response.Result, result); err != nil {
@@ -131,24 +273,59 @@ func (r *Remote) call(method string, params, result any) error {
 }
 
 func (r *Remote) helperError(err error) error {
-	detail := strings.TrimSpace(r.stderr.String())
-	if detail != "" {
-		return fmt.Errorf("特权后端不可用: %s", detail)
+	if r.cmd != nil {
+		// cmd.Wait finishes copying stderr; give it a moment so the
+		// reason (wrong password, crash message) is part of the error.
+		select {
+		case <-r.exited:
+		case <-time.After(time.Second):
+		}
 	}
-	return fmt.Errorf("特权后端不可用（授权取消或进程退出）: %w", err)
+	detail := strings.TrimSpace(r.stderr.String())
+	switch {
+	case detail != "":
+		detail = "特权后端不可用: " + detail
+	case err == nil || errors.Is(err, io.EOF):
+		detail = "特权后端不可用（授权取消或进程已退出）"
+	default:
+		detail = "特权后端不可用（授权取消或进程已退出）: " + err.Error()
+	}
+	return &Error{Code: CodeUnavailable, Message: detail}
 }
 
+// Close ends the session: closing stdin lets the helper finish accepted
+// requests and exit; a helper that does not exit in time is killed.
 func (r *Remote) Close() error {
-	_ = r.stdin.Close()
-	if r.cmd != nil && r.cmd.Process != nil {
-		_ = r.cmd.Wait()
-	}
+	r.closeOnce.Do(func() {
+		_ = r.stdin.Close()
+		if r.cmd == nil {
+			return
+		}
+		select {
+		case <-r.exited:
+		case <-time.After(2 * time.Second):
+			if r.cmd.Process != nil {
+				_ = r.cmd.Process.Kill()
+			}
+			select {
+			case <-r.exited:
+			case <-time.After(2 * time.Second):
+			}
+		}
+	})
 	return nil
 }
 
-func (r *Remote) Status() (out ServiceStatus) {
-	_ = r.call("status", nil, &out)
-	return
+// Status never fails; when the backend is unreachable it returns an empty
+// status with BackendError set so that UIs can show the problem and refuse
+// to edit.
+func (r *Remote) Status() ServiceStatus {
+	var out ServiceStatus
+	if err := r.call("status", nil, &out); err != nil {
+		out = ServiceStatus{BackendError: err.Error()}
+	}
+	out.Normalize()
+	return out
 }
 
 func (r *Remote) ImportNode(raw string) (core.NodeView, error) {
@@ -164,8 +341,10 @@ func (r *Remote) SaveNode(node core.Node) (core.NodeView, error) {
 }
 
 func (r *Remote) Nodes() (out []core.NodeView) {
-	_ = r.call("nodes.list", nil, &out)
-	return
+	if err := r.call("nodes.list", nil, &out); err != nil {
+		return nil
+	}
+	return out
 }
 
 func (r *Remote) ActivateNode(name string) (core.NodeView, error) {
@@ -186,6 +365,10 @@ func (r *Remote) SaveUpstream(up core.Upstream) error {
 
 func (r *Remote) SaveSplit(split core.SplitConfig) error {
 	return r.call("split.save", split, nil)
+}
+
+func (r *Remote) SetSplitMode(mode core.SplitMode) error {
+	return r.call("split.mode", map[string]any{"mode": mode}, nil)
 }
 
 func (r *Remote) SaveBridge(bridge core.BridgeConfig) error {
@@ -262,4 +445,20 @@ func (r *Remote) RestoreDNS() (string, error) {
 
 func (r *Remote) TrustNetwork(mode core.NetworkMode) error {
 	return r.call("bridge.trust", map[string]any{"mode": mode}, nil)
+}
+
+func (r *Remote) DeleteNode(name string) error {
+	return r.call("node.delete", map[string]string{"name": name}, nil)
+}
+
+func (r *Remote) PinNetwork(mode core.NetworkMode) error {
+	return r.call("network.pin", map[string]any{"mode": mode}, nil)
+}
+
+func (r *Remote) UnpinNetwork() error {
+	return r.call("network.unpin", nil, nil)
+}
+
+func (r *Remote) SaveSection(section string, data json.RawMessage, rev string) error {
+	return r.call("section.save", map[string]any{"section": section, "data": data, "revision": rev}, nil)
 }

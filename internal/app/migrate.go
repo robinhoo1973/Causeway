@@ -76,12 +76,6 @@ func (s *Service) MigrateLegacy() (string, error) {
 			}
 		}
 	}
-	cfg := s.Config()
-	cfg.Node = node
-	cfg.Upstream = upstream
-	cfg.Split.Policy.Domains = map[core.Action][]string{}
-	cfg.Split.Policy.IPs = map[core.Action][]string{}
-	cfg.Split.Policy.RuleSets = map[core.Action][]string{}
 	readRuleFile := func(name string) []string {
 		data, err := os.ReadFile(filepath.Join(legacy, name))
 		if err != nil {
@@ -96,11 +90,33 @@ func (s *Service) MigrateLegacy() (string, error) {
 		}
 		return out
 	}
-	cfg.Split.Policy.Domains[core.ActionProxy] = readRuleFile("wsl-trojan-domains.conf")
-	cfg.Split.Policy.IPs[core.ActionProxy] = readRuleFile("wsl-trojan-ips.conf")
-	cfg.Split.Policy.Domains[core.ActionDirect] = readRuleFile("wsl-bypass-domains.conf")
-	cfg.Split.Policy.IPs[core.ActionDirect] = readRuleFile("wsl-bypass-ips.conf")
-	if err := s.Store.Save(cfg); err != nil {
+	node, err = prepareNode(node)
+	if err != nil {
+		return "", err
+	}
+	if err := core.ValidateNodeCredentials(node); err != nil {
+		return "", err
+	}
+	policy := core.UserPolicy{
+		Domains: map[core.Action][]string{
+			core.ActionProxy:  readRuleFile("wsl-trojan-domains.conf"),
+			core.ActionDirect: readRuleFile("wsl-bypass-domains.conf"),
+		},
+		IPs: map[core.Action][]string{
+			core.ActionProxy:  readRuleFile("wsl-trojan-ips.conf"),
+			core.ActionDirect: readRuleFile("wsl-bypass-ips.conf"),
+		},
+		RuleSets: map[core.Action][]string{},
+	}
+	var cfg *core.Config
+	if err := s.update(func(next *core.Config) error {
+		next.Node = node
+		upsertNode(next, node)
+		next.Upstream = upstream
+		next.Split.Policy = policy
+		cfg = next
+		return nil
+	}); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("已迁移：%s:%d；上游 %s:%d；规则 %d 条",

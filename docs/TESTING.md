@@ -5,15 +5,20 @@
 ```bash
 GOTOOLCHAIN=local go test ./...
 GOTOOLCHAIN=local go vet ./...
+GOTOOLCHAIN=local go test -race -tags with_utls,with_quic,with_gvisor ./...
 ```
 
 覆盖：
 
 - URL 解析：trojan / vless / vmess / ss / hysteria2 / tuic / socks / http；SSR 明确拒绝。
-- sing-box 配置生成与内嵌引擎构造检查。
-- DNS：direct detour 省略、显式 dns_address 的 `hijack-dns` 路由顺序。
-- 数据源：多源合并、去重、无变化不重写、CIDR/域名解析。
-- 配置原子写入与 source 状态统计。
+- sing-box 配置生成与内嵌引擎构造检查；TLS 指纹 `none` 不会给 Shadowsocks/SOCKS/HTTP 启用 TLS；启用 obfs 的 Hysteria2 节点必须有 obfs 密码。
+- DNS：direct detour 省略、显式 dns_address 的 `hijack-dns` 路由顺序；Windows DNS 备份解析。
+- 数据源：多源合并、去重、无变化不重写、同类来源部分失败时保留上一版规则集、CIDR/域名解析。
+- 配置：跨进程文件锁串行化写入，两个 Service 互不丢失修改，损坏的配置不会被覆盖，非法保存不落盘，凭据不会被带到另一台服务器，上游密码掩码往返。
+- helper 协议（含子进程假 helper）：慢请求不阻塞 `status`，修改状态的请求按顺序串行，超时与 panic 返回错误，helper 退出后立即失败。
+- Web：缺失/错误令牌返回 401，外部 Host、跨源写请求、非 JSON 请求被拒绝，首页禁止嵌入，非回环监听需要显式允许。
+- GUI（Fyne test driver，无需显示器）：后端调用不阻塞界面且防重复提交，后端不可用时停用编辑，总览标题随服务状态，状态未变化不重建页面，LAN/节点保存保留表单未显示的字段与 uTLS 指纹，站点检测在切换页面时复用缓存、应用后重新检测，应用后清除过期的泄漏测试结果，数据源更新跨页面重建后正确恢复。
+- CLI：未知命令（包括已移除的 `causeway tui`）以退出码 2 报错。
 
 ## 端到端验证矩阵
 
@@ -24,7 +29,6 @@ GOTOOLCHAIN=local go vet ./...
 | CLI | version、status、runtime、test、network、helper、8 协议导入、错误路径、空节点拒绝 |
 | Helper API | 节点保存/测试、上游、分流、桥接、DNS、数据源保存、信任、探测、日志 |
 | GUI | 主屏居中、六页渲染、标题栏拖动/最大化/还原/关闭、askpass |
-| TUI | 7 屏渲染、真实 journalctl 日志 |
 | Web | 服务启动、`/api/status`、节点导入、节点检查、网络检测、Headless 截图 |
 | 网络 | OpenWrt Passwall 关闭后的直连基线、本地代理、TUN 直连、8 站点探测、DNS 恢复、Passwall 恢复 |
 | 数据源 | 首次有变化更新、第二次 0 变化 / 7 未变化 |
@@ -45,13 +49,18 @@ causeway gui
 4. 总览 8 个站点图标完成检测。
 5. 普通用户首次系统操作出现 askpass，取消不写入配置。
 
-### TUI
+### Web 控制台
 
 ```bash
-causeway tui
+causeway web --no-browser
 ```
 
-`1-7` 切页；诊断页显示 `causeway.service`、`causewayd.service` 的状态和真实日志。
+检查：
+
+1. 终端打印 `http://127.0.0.1:8787/#token=…`；不带令牌打开页面显示“未授权”横幅且不显示本机数据。
+2. 用打印的链接打开后，地址栏不再包含令牌，刷新页面仍保持授权；总览、节点详情显示本机状态，虚线按钮只显示演示说明。
+3. 停止 `causeway web` 后页面在 15 秒内显示“无法连接 causeway”，不会继续展示为正常状态。
+4. SSH 远程：目标机运行上述命令，本机执行 `ssh -L 8787:127.0.0.1:8787 <host>` 后打开打印的链接；本地端口与远端不一致时请求被 Host 校验拒绝（403）。
 
 ### 网络
 
@@ -77,8 +86,8 @@ sudo systemctl start passwall   # 如果之前关闭了外部代理
 Linux 主机上可对非 GUI 包做交叉编译检查：
 
 ```bash
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -tags with_utls,with_quic,with_gvisor ./internal/app ./internal/tui ./internal/webui ./internal/platform ./internal/config ./internal/core ./internal/version
-GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -tags with_utls,with_quic,with_gvisor ./internal/app ./internal/tui ./internal/webui ./internal/platform ./internal/config ./internal/core ./internal/version
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -tags with_utls,with_quic,with_gvisor ./internal/app ./internal/webui ./internal/platform ./internal/config ./internal/core ./internal/version
+GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -tags with_utls,with_quic,with_gvisor ./internal/app ./internal/webui ./internal/platform ./internal/config ./internal/core ./internal/version
 ```
 
 GUI 的 Windows/macOS 构建需要对应平台的 CGO 图形工具链；`.github/workflows/platform-build.yml` 在 macOS/Windows runner 上构建原生二进制。
@@ -88,7 +97,7 @@ GUI 的 Windows/macOS 构建需要对应平台的 CGO 图形工具链；`.github
 `.github/workflows/ci.yml` 在 push / PR / workflow_dispatch 时执行：
 
 - `go vet ./...`
-- `go test ./...`
+- `go test -race -tags with_utls,with_quic,with_gvisor ./...`
 - `go build -trimpath -o dist/causeway ./cmd/causeway`
 
 CI 安装 Fyne 所需的 CGO/OpenGL/X11 开发库；arm64 deb 仍建议在目标架构构建，因为 GUI 需要目标架构的 CGO/OpenGL/X11 依赖；sing-box 已内嵌，不再需要单独准备引擎。
@@ -141,4 +150,4 @@ CI 安装 Fyne 所需的 CGO/OpenGL/X11 开发库；arm64 deb 仍建议在目标
 
 ## 安全注意
 
-测试不要提交真实节点 URL、密码、UUID、订阅链接或包含这些信息的截图。GUI/TUI 截图中应使用示例节点或脱敏数据。
+测试不要提交真实节点 URL、密码、UUID、订阅链接或包含这些信息的截图。GUI/Web 截图中应使用示例节点或脱敏数据。

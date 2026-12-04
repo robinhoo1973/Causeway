@@ -2,6 +2,7 @@ package gui
 
 import (
 	"net"
+	"slices"
 	"strings"
 
 	"fyne.io/fyne/v2"
@@ -13,6 +14,14 @@ import (
 
 func (ui *App) pageLAN() fyne.CanvasObject {
 	status := ui.status.LANGateway
+	// Edit the saved config, not the inspected runtime status, so fields the
+	// form does not show (bypass CIDRs, IPv6, extra interfaces) are kept.
+	saved := ui.status.LANGatewayConfig
+	if saved.NAT == "" && len(saved.CIDRs) == 0 && len(saved.Interfaces) == 0 {
+		enabled := saved.Enabled
+		saved = core.DefaultLANGatewayConfig(ui.status.DNS)
+		saved.Enabled = enabled
+	}
 	healthyState := "未启用"
 	healthColor := colorMuted
 	if status.Enabled {
@@ -24,18 +33,13 @@ func (ui *App) pageLAN() fyne.CanvasObject {
 		}
 	}
 	enabled := widget.NewCheck("启用 LAN 网关", nil)
-	enabled.SetChecked(status.Enabled)
+	enabled.SetChecked(saved.Enabled)
+	currentInterface := firstString(saved.Interfaces)
 	interfaceOptions := append([]string(nil), status.AvailableInterfaces...)
-	currentInterface := firstString(status.Interfaces)
-	found := false
-	for _, name := range interfaceOptions {
-		if name == currentInterface {
-			found = true
-			break
-		}
-	}
-	if !found {
-		currentInterface = ""
+	if currentInterface != "" && !slices.Contains(interfaceOptions, currentInterface) {
+		// Keep the configured interface selectable even when it is not a
+		// current candidate, instead of silently switching to another one.
+		interfaceOptions = append([]string{currentInterface}, interfaceOptions...)
 	}
 	interfaces := widget.NewSelect(interfaceOptions, nil)
 	if currentInterface != "" {
@@ -44,21 +48,21 @@ func (ui *App) pageLAN() fyne.CanvasObject {
 		interfaces.SetSelectedIndex(0)
 	}
 	cidrs := widget.NewEntry()
-	cidrs.SetText(strings.Join(status.CIDRs, ","))
+	cidrs.SetText(strings.Join(saved.CIDRs, ","))
 	cidrs.SetPlaceHolder("192.168.50.0/24")
 	nat := widget.NewSelect([]string{"external", "auto", "none"}, nil)
-	nat.SetSelected(firstNonEmpty(status.NAT, "external"))
+	nat.SetSelected(firstNonEmpty(saved.NAT, "external"))
 	failMode := widget.NewSelect([]string{"open", "closed"}, nil)
-	failMode.SetSelected(firstNonEmpty(status.FailMode, "open"))
+	failMode.SetSelected(firstNonEmpty(saved.FailMode, "open"))
 	dnsEndpoint := widget.NewEntry()
-	endpointHost := firstNonEmpty(status.DNSEndpoint, ui.status.DNS.DNSAddress)
+	endpointHost := firstNonEmpty(saved.DNS.Endpoint, ui.status.DNS.DNSAddress)
 	if host, _, err := net.SplitHostPort(endpointHost); err == nil {
 		endpointHost = host
 	}
 	dnsEndpoint.SetText(endpointHost)
 	dnsEndpoint.SetPlaceHolder("172.19.0.2")
 	allowProxy := widget.NewCheck("允许 LAN 访问本地代理端口 2080（不建议）", nil)
-	allowProxy.SetChecked(ui.ConfigLANGatewayAllowProxy())
+	allowProxy.SetChecked(saved.AllowProxyPort)
 
 	form := widget.NewForm(
 		widget.NewFormItem("LAN 接口", interfaces),
@@ -67,59 +71,78 @@ func (ui *App) pageLAN() fyne.CanvasObject {
 		widget.NewFormItem("失败模式", failMode),
 		widget.NewFormItem("DNS endpoint", dnsEndpoint),
 	)
-	save := func() {
-		cfg := core.DefaultLANGatewayConfig(ui.status.DNS)
-		current := ui.status.LANGateway
-		cfg.Enabled = enabled.Checked
-		cfg.Interfaces = []string{interfaces.Selected}
-		cfg.CIDRs = splitCSV(cidrs.Text)
-		cfg.NAT = nat.Selected
-		cfg.FailMode = failMode.Selected
-		cfg.DNS.Mode = "external"
-		cfg.DNS.Endpoint = strings.TrimSpace(dnsEndpoint.Text)
-		cfg.DNS.Port = 53
-		cfg.AllowProxyPort = allowProxy.Checked
-		if !cfg.Enabled {
-			if err := ui.svc.SaveLANGateway(cfg); err != nil {
-				ui.err("保存 LAN 网关失败", err)
-				return
+	collect := func() core.LANGatewayConfig {
+		next := saved
+		next.Enabled = enabled.Checked
+		next.Interfaces = nil
+		if interfaces.Selected != "" {
+			next.Interfaces = append(next.Interfaces, interfaces.Selected)
+		}
+		for _, name := range saved.Interfaces {
+			if name != currentInterface && name != interfaces.Selected {
+				next.Interfaces = append(next.Interfaces, name)
 			}
-			ui.info("LAN 网关", "已关闭，LAN 流量恢复直连。")
-			ui.refresh()
-			return
 		}
-		if err := ui.svc.SaveLANGateway(cfg); err != nil {
-			ui.err("保存 LAN 网关失败", err)
-			return
+		next.CIDRs = splitCSV(cidrs.Text)
+		next.BypassCIDRs = append([]string(nil), saved.BypassCIDRs...)
+		next.NAT = nat.Selected
+		next.FailMode = failMode.Selected
+		next.DNS.Endpoint = strings.TrimSpace(dnsEndpoint.Text)
+		if next.DNS.Mode == "" {
+			next.DNS.Mode = "external"
 		}
-		result, err := ui.svc.Apply()
-		if err != nil {
-			ui.err("应用 LAN 网关失败", err)
-			return
+		if next.DNS.Port == 0 {
+			next.DNS.Port = 53
 		}
-		ui.info("LAN 网关已启用", result.Message+"\nDNS endpoint: "+current.DNSEndpoint)
-		ui.refresh()
+		next.AllowProxyPort = allowProxy.Checked
+		return next
 	}
-	actions := container.NewHBox(
-		button("保存并应用", widget.HighImportance, save),
-		button("仅保存", widget.LowImportance, func() {
-			cfg := core.DefaultLANGatewayConfig(ui.status.DNS)
-			cfg.Enabled = enabled.Checked
-			cfg.Interfaces = []string{interfaces.Selected}
-			cfg.CIDRs = splitCSV(cidrs.Text)
-			cfg.NAT = nat.Selected
-			cfg.FailMode = failMode.Selected
-			cfg.DNS.Endpoint = strings.TrimSpace(dnsEndpoint.Text)
-			cfg.DNS.Port = 53
-			cfg.AllowProxyPort = allowProxy.Checked
-			if err := ui.svc.SaveLANGateway(cfg); err != nil {
-				ui.err("保存 LAN 网关失败", err)
-				return
-			}
-			ui.info("LAN 网关", "配置已保存；运行 Apply 后生效。")
-			ui.refresh()
-		}),
-	)
+	save := func(btn *widget.Button, apply bool) {
+		next := collect()
+		run := func() {
+			ui.background(btn, func() func() {
+				if err := ui.svc.SaveLANGateway(next); err != nil {
+					return func() { ui.err("保存 LAN 网关失败", err) }
+				}
+				if !next.Enabled {
+					return func() {
+						ui.info("LAN 网关", "LAN 网关已关闭，转发规则已清理，LAN 客户端恢复直连。")
+						ui.refresh()
+					}
+				}
+				if !apply {
+					return func() {
+						ui.info("LAN 网关", "配置已保存；点击「保存并应用」后生效。")
+						ui.refresh()
+					}
+				}
+				result, err := ui.svc.Apply()
+				return func() {
+					ui.invalidatePathResults()
+					ui.refresh()
+					if err != nil {
+						ui.err("LAN 网关已保存，但应用失败", err)
+						return
+					}
+					ui.info("LAN 网关已启用", result.Message+"\nDNS endpoint: "+next.DNS.Endpoint)
+				}
+			})
+		}
+		switch {
+		case next.Enabled && !saved.Enabled:
+			ui.confirm("启用 LAN 网关", "启用后 "+strings.Join(next.Interfaces, ", ")+" 上 "+strings.Join(next.CIDRs, ", ")+" 的客户端流量会经 Causeway 的节点与分流转发。确定启用？", "启用", run)
+		case !next.Enabled && saved.Enabled:
+			ui.confirm("关闭 LAN 网关", "关闭后会立即清理转发规则，LAN 客户端恢复直连。确定关闭？", "关闭", run)
+		default:
+			run()
+		}
+	}
+	saveApply := button("保存并应用", widget.HighImportance, nil)
+	saveApply.OnTapped = func() { save(saveApply, true) }
+	saveOnly := button("仅保存", widget.LowImportance, nil)
+	saveOnly.OnTapped = func() { save(saveOnly, false) }
+	actions := container.NewHBox(saveApply, saveOnly)
+
 	statusRows := [][]string{
 		{"状态", healthyState},
 		{"TUN", firstNonEmpty(status.TUN, "未找到")},
@@ -131,30 +154,31 @@ func (ui *App) pageLAN() fyne.CanvasObject {
 		statusRows = append(statusRows, []string{"错误", status.LastError})
 	}
 	statusPanel := panel("LAN 网关状态", container.NewVBox(
-		container.NewHBox(statusDot(healthColor), heading(healthyState), chip(firstNonEmpty(status.FailMode, "open"), "mixed")),
+		container.NewHBox(statusDot(healthColor), stateHeading(healthyState, healthColor), chip(firstNonEmpty(saved.FailMode, "open"), "mixed")),
 		dataTable([]string{"字段", "值"}, statusRows),
 	))
-	formPanel := panel("LAN 网关配置", container.NewVBox(
+	formItems := []fyne.CanvasObject{
 		body("让 br-lan 等 LAN 接口的客户端透明使用 Causeway 的节点与分流。需要先启用 DNS 接管（TUN）。"),
 		enabled,
 		form,
 		allowProxy,
+	}
+	if extra := len(saved.Interfaces) - 1; extra > 0 {
+		formItems = append(formItems, wrappedMuted("另有 "+strings.Join(saved.Interfaces[1:], ", ")+" 已配置（界面只编辑第一个接口，保存时保留其余接口）。"))
+	}
+	formItems = append(formItems,
 		actions,
 		muted("只列出有 IPv4、不是默认路由出口、非 TUN/VPN 的接口。"),
-		muted("默认 fail-open：Causeway 停止时自动清理规则，LAN 回直连。NAT external 依赖宿主已有 masquerade。"),
-	))
+		wrappedMuted("默认 fail-open：Causeway 停止时自动清理规则，LAN 回直连。NAT external 依赖宿主已有 masquerade。"),
+	)
 	return container.NewVBox(
 		statusPanel,
-		formPanel,
+		panel("LAN 网关配置", container.NewVBox(formItems...)),
 		panel("DNS 集成", container.NewVBox(
-			body("当前版本只暴露 DNS endpoint，不抢占宿主 53 端口。把宿主 dnsmasq/NetworkManager 的 LAN 上游条件地指向该 endpoint；Causeway 停止后恢复。"),
+			wrappedBody("当前版本只暴露 DNS endpoint，不抢占宿主 53 端口。把宿主 dnsmasq/NetworkManager 的 LAN 上游条件地指向该 endpoint；Causeway 停止后恢复。"),
 			muted("示例：server=172.19.0.2#53（dnsmasq drop-in，仅在 Causeway healthy 时加载）"),
 		)),
 	)
-}
-
-func (ui *App) ConfigLANGatewayAllowProxy() bool {
-	return ui.status.LANGateway.AllowProxyPort
 }
 
 func firstString(values []string) string {

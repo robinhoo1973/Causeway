@@ -30,10 +30,16 @@ var allowedTrojanParams = map[string]bool{
 	"remarks": true, "name": true, "plugin": true,
 }
 
-var fingerprints = map[string]bool{
-	"chrome": true, "firefox": true, "edge": true, "safari": true, "360": true,
-	"qq": true, "ios": true, "android": true, "random": true, "randomized": true,
-}
+// UTLSFingerprints lists the uTLS client fingerprints that sing-box accepts.
+var UTLSFingerprints = []string{"chrome", "firefox", "edge", "safari", "ios", "android", "360", "qq", "random", "randomized"}
+
+var fingerprints = func() map[string]bool {
+	set := make(map[string]bool, len(UTLSFingerprints))
+	for _, name := range UTLSFingerprints {
+		set[name] = true
+	}
+	return set
+}()
 
 func ParseTrojanURL(raw string) (ParseResult, error) {
 	raw = strings.TrimSpace(raw)

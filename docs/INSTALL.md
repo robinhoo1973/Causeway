@@ -28,7 +28,7 @@ scripts/build-binary.sh dist/causeway
 go test ./...
 ```
 
-`version.txt` 保存版本号；`scripts/build-binary.sh` 读取它并注入 `BUILD_ID`（默认 `YYYYMMDD-短提交SHA`）。可在 GUI/TUI/Web 标题区和 `causeway version` 查看。
+`version.txt` 保存版本号；`scripts/build-binary.sh` 读取它并注入 `BUILD_ID`（默认 `YYYYMMDD-短提交SHA`）。可在 GUI 标题区、Web 顶栏和 `causeway version` 查看。
 
 ### arm64 deb
 
@@ -42,7 +42,7 @@ scripts/build-deb.sh arm64
 产物：
 
 ```
-dist/causeway_0.4.5_arm64.deb
+dist/causeway_0.4.6_arm64.deb
 ```
 
 包内文件：
@@ -57,7 +57,7 @@ dist/causeway_0.4.5_arm64.deb
 ## 安装
 
 ```bash
-sudo dpkg -i dist/causeway_0.4.5_arm64.deb
+sudo dpkg -i dist/causeway_0.4.6_arm64.deb
 ```
 
 首次配置：
@@ -109,15 +109,20 @@ sudo causeway status
 
 ```bash
 causeway gui
-causeway tui
 causeway web 127.0.0.1:8787
 ```
+
+`causeway web` 默认只监听回环地址，启动后在终端打印带一次性访问令牌的链接并打开浏览器：
+
+- `--no-browser`：只打印链接，不打开浏览器（SSH、无图形会话）。
+- `--insecure-listen`：允许监听非回环地址。会把能修改系统网络的接口暴露给可达的网络，只在可信网络中临时使用；远程维护优先用 SSH 端口转发。
+- 没有令牌或令牌过期（控制台重启后）时页面显示“未授权”，请重新打开终端打印的链接。
 
 需要系统级写操作时：
 
 - 有图形会话：`sudo -A` 启动 Fyne askpass 密码框。
 - sudo 免密：直接执行，不弹框。
-- 无图形会话（SSH）：先 `sudo -v` 缓存凭据，或 `sudo causeway tui`。
+- 无图形会话（SSH）：直接用 `sudo causeway ...` CLI；需要界面时先 `sudo -v` 缓存凭据，再运行 `causeway web --no-browser`，在本机执行 `ssh -L 8787:127.0.0.1:8787 <host>` 后打开终端打印的链接（本地端口需与远端一致）。
 
 CLI 写命令本身仍需要 root：
 
@@ -154,7 +159,10 @@ sudo causeway runtime
 
 常见问题：
 
-- `needs root`：CLI 写操作前加 `sudo`；GUI/TUI/Web 需要可用的 sudo/pkexec。
+- `needs root`：CLI 写操作前加 `sudo`；GUI/Web 需要可用的 sudo/pkexec。
+- `配置文件不可读，已拒绝写入`：`/etc/causeway/config.json` 损坏或无法读取。Causeway 不会覆盖它，`causeway.service` 也不会启动（`ExecStartPre=causeway runtime` 失败）。修复 JSON，或从 `/var/lib/causeway/backups/` 的快照恢复，再执行 `sudo causeway test`。
+- `causeway.service 未安装或无法查询`：运行配置已写入但数据面未重启。安装 deb 包或运行 `sudo scripts/install.sh` 安装 systemd 单元。
+- `特权后端不可用`：授权被取消或 helper 已退出。退出 GUI/Web 后重新启动并完成授权。
 - `XDG_RUNTIME_DIR is invalid`：不要用 `sudo causeway gui`；用普通用户启动，让 askpass 提权。
 - `start dns/udp[bootstrap]: detour to an empty direct outbound`：不要给 DNS server 设置 `detour=direct`；当前版本已自动省略。
 - 数据面启动失败：运行 `sudo causeway dataplane` 查看内嵌 sing-box 的启动错误；该命令读取 `/run/causeway/config.json`。

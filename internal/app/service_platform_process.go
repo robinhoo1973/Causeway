@@ -60,11 +60,10 @@ func (s *Service) dataPlaneState() platform.ServiceState {
 	return s.processState("causeway.service", s.pidPath())
 }
 
+// restartDataPlane restarts the process with the runtime config that the
+// caller has just published (publishRuntime).
 func (s *Service) restartDataPlane() error {
 	_ = s.stopDataPlane()
-	if _, _, err := s.BuildRuntime(); err != nil {
-		return err
-	}
 	if err := s.startDataPlane(); err != nil {
 		return err
 	}
@@ -142,7 +141,15 @@ func (s *Service) stopPID(path string) {
 	_ = os.Remove(path)
 }
 
+// stopDataPlane stops only the data plane. It is also reached from the
+// daemon's own reconcile path, so it must never kill causewayd.
 func (s *Service) stopDataPlane() error {
+	s.stopPID(s.pidPath())
+	return nil
+}
+
+// stopServices is the user-facing stop: data plane and daemon.
+func (s *Service) stopServices() error {
 	s.stopPID(s.pidPath())
 	s.stopPID(s.daemonPIDPath())
 	return nil

@@ -49,3 +49,27 @@ func TestBuildRuntimeConfig(t *testing.T) {
 		t.Fatal("empty config")
 	}
 }
+
+func TestBuildTLSTreatsNoneFingerprintAsUnset(t *testing.T) {
+	for _, protocol := range []string{"shadowsocks", "socks", "http"} {
+		node := Node{Protocol: protocol, Server: "node.example.net", Port: 8388, TLS: TLS{Fingerprint: "none"}}
+		if tls := buildTLS(node); tls != nil {
+			t.Fatalf("%s with fingerprint none enabled TLS: %v", protocol, tls)
+		}
+	}
+	tls := buildTLS(Node{Protocol: "trojan", Server: "node.example.net", Port: 443, TLS: TLS{Fingerprint: "none"}})
+	if _, ok := tls["utls"]; ok || tls["enabled"] != true {
+		t.Fatalf("trojan with fingerprint none: %v", tls)
+	}
+}
+
+func TestHysteria2ObfsNeedsPassword(t *testing.T) {
+	node := Node{Protocol: "hysteria2", Server: "hy.example.net", Port: 443, Password: "secret", Obfs: "salamander"}
+	if err := ValidateNodeCredentials(node); err == nil {
+		t.Fatal("obfs without obfs password was accepted")
+	}
+	node.ObfsPassword = "obfs-secret"
+	if err := ValidateNodeCredentials(node); err != nil {
+		t.Fatal(err)
+	}
+}

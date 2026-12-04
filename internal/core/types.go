@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 	"time"
 )
@@ -132,6 +133,10 @@ type Transport struct {
 }
 
 type TLS struct {
+	// Mode is "" for the protocol default (the behaviour before this field
+	// existed), "tls" to force TLS on, or "none" for an explicitly plaintext
+	// link. Protocols that require TLS reject "none".
+	Mode        string   `json:"mode,omitempty"`
 	ServerName  string   `json:"server_name,omitempty"`
 	ALPN        []string `json:"alpn,omitempty"`
 	Fingerprint string   `json:"fingerprint,omitempty"`
@@ -162,18 +167,40 @@ type Node struct {
 	TLS          TLS       `json:"tls,omitempty"`
 }
 
+// NodeView is the display form of a Node. Secrets (Password, UUID,
+// ObfsPassword) are masked as "***"; every other field is carried so that
+// editors can round-trip a node without losing settings they do not show.
 type NodeView struct {
-	Protocol  string    `json:"protocol,omitempty"`
-	Name      string    `json:"name,omitempty"`
-	Server    string    `json:"server"`
-	Port      int       `json:"port"`
-	Transport Transport `json:"transport,omitempty"`
-	TLS       TLS       `json:"tls,omitempty"`
-	Method    string    `json:"method,omitempty"`
-	Flow      string    `json:"flow,omitempty"`
-	UUID      string    `json:"uuid,omitempty"`
-	Password  string    `json:"password"`
-	Active    bool      `json:"active,omitempty"`
+	Protocol     string    `json:"protocol,omitempty"`
+	Name         string    `json:"name,omitempty"`
+	Server       string    `json:"server"`
+	Port         int       `json:"port"`
+	Transport    Transport `json:"transport,omitempty"`
+	TLS          TLS       `json:"tls,omitempty"`
+	Method       string    `json:"method,omitempty"`
+	Flow         string    `json:"flow,omitempty"`
+	Security     string    `json:"security,omitempty"`
+	AlterID      int       `json:"alter_id,omitempty"`
+	Plugin       string    `json:"plugin,omitempty"`
+	PluginOpts   string    `json:"plugin_opts,omitempty"`
+	Obfs         string    `json:"obfs,omitempty"`
+	ObfsPassword string    `json:"obfs_password,omitempty"`
+	Congestion   string    `json:"congestion,omitempty"`
+	Username     string    `json:"username,omitempty"`
+	UUID         string    `json:"uuid,omitempty"`
+	Password     string    `json:"password"`
+	Active       bool      `json:"active,omitempty"`
+}
+
+// MaskedSecret is the placeholder used for secrets in views. Save paths treat
+// it as "keep the stored value".
+const MaskedSecret = "***"
+
+func maskSecret(value string) string {
+	if value == "" {
+		return ""
+	}
+	return MaskedSecret
 }
 
 // Key returns the stable library identity for a node.
@@ -201,14 +228,24 @@ func (n Node) View() NodeView {
 	if protocol == "" {
 		protocol = "trojan"
 	}
-	uuid := ""
-	if n.UUID != "" {
-		uuid = "***"
-	}
 	return NodeView{
 		Protocol: protocol, Name: n.Name, Server: n.Server, Port: n.Port,
 		Transport: n.Transport, TLS: n.TLS, Method: n.Method, Flow: n.Flow,
-		UUID: uuid, Password: "***",
+		Security: n.Security, AlterID: n.AlterID, Plugin: n.Plugin, PluginOpts: n.PluginOpts,
+		Obfs: n.Obfs, ObfsPassword: maskSecret(n.ObfsPassword), Congestion: n.Congestion,
+		Username: n.Username, UUID: maskSecret(n.UUID), Password: maskSecret(n.Password),
+	}
+}
+
+// Node converts a view back into an editable node. Masked secrets stay
+// masked; the service resolves them against the stored node.
+func (v NodeView) Node() Node {
+	return Node{
+		Protocol: v.Protocol, Name: v.Name, Server: v.Server, Port: v.Port,
+		Password: v.Password, UUID: v.UUID, Method: v.Method, Flow: v.Flow,
+		Security: v.Security, AlterID: v.AlterID, Plugin: v.Plugin, PluginOpts: v.PluginOpts,
+		Obfs: v.Obfs, ObfsPassword: v.ObfsPassword, Congestion: v.Congestion,
+		Username: v.Username, Transport: v.Transport, TLS: v.TLS,
 	}
 }
 
@@ -225,10 +262,7 @@ type Upstream struct {
 }
 
 func DefaultUpstream() Upstream {
-	return Upstream{
-		Mode: "auto", Type: "http", Host: "proxy.corp.example", Port: 80,
-		ProbeURL: "http://proxy.corp.example:80", TimeoutSeconds: 3, IntervalSeconds: 90,
-	}
+	return Upstream{Mode: "auto", Type: "http", TimeoutSeconds: 3, IntervalSeconds: 90}
 }
 
 type BridgePolicy struct {
@@ -337,7 +371,7 @@ type SourceConfig struct {
 	Sources    []Source `json:"sources"`
 	UpdateDays []string `json:"update_days,omitempty"`
 	UpdateTime string   `json:"update_time,omitempty"`
-	Auto       bool     `json:"auto,omitempty"`
+	Auto       bool     `json:"auto"`
 }
 
 type DNSUpstream struct {
@@ -368,6 +402,9 @@ type DNSConfig struct {
 	BlockKnownDoH bool          `json:"block_known_doh"`
 	PortalBypass  bool          `json:"portal_bypass"`
 	StrictRoute   bool          `json:"strict_route"`
+	// HijackAllPort53 sends every captured port-53 query to the Causeway DNS
+	// router, including queries to hard-coded resolvers. Opt-in.
+	HijackAllPort53 bool `json:"hijack_all_port53,omitempty"`
 }
 
 func DefaultDNSConfig() DNSConfig {
@@ -487,6 +524,70 @@ func (c *Config) normalizeNodeLibrary() {
 	c.Nodes = append(c.Nodes, c.Node)
 }
 
+const legacyUpstreamPlaceholder = "proxy.corp.example"
+
+// normalizeUpstream fills missing fields one by one so that a partial update
+// never silently resets the host or credentials to the defaults.
+func (c *Config) normalizeUpstream() {
+	if c.Upstream == (Upstream{}) {
+		c.Upstream = DefaultUpstream()
+		return
+	}
+	// Versions up to 0.4.6 saved the reserved placeholder proxy.corp.example
+	// (RFC 2606) as the default upstream; it can never be a real proxy.
+	if strings.EqualFold(c.Upstream.Host, legacyUpstreamPlaceholder) {
+		c.Upstream.Host, c.Upstream.Port = "", 0
+		if strings.Contains(strings.ToLower(c.Upstream.ProbeURL), legacyUpstreamPlaceholder) {
+			c.Upstream.ProbeURL = ""
+		}
+	}
+	def := DefaultUpstream()
+	if c.Upstream.Mode == "" {
+		c.Upstream.Mode = def.Mode
+	}
+	if c.Upstream.Type == "" {
+		c.Upstream.Type = def.Type
+	}
+	if c.Upstream.TimeoutSeconds <= 0 {
+		c.Upstream.TimeoutSeconds = def.TimeoutSeconds
+	}
+	if c.Upstream.IntervalSeconds <= 0 {
+		c.Upstream.IntervalSeconds = def.IntervalSeconds
+	}
+}
+
+func (c *Config) normalizeDNS() {
+	if reflect.ValueOf(c.DNS).IsZero() {
+		c.DNS = DefaultDNSConfig()
+		return
+	}
+	def := DefaultDNSConfig()
+	if c.DNS.Mode == "" {
+		c.DNS.Mode = def.Mode
+	}
+	if c.DNS.TUNAddress == "" {
+		c.DNS.TUNAddress = def.TUNAddress
+	}
+	if c.DNS.DNSAddress == "" {
+		c.DNS.DNSAddress = def.DNSAddress
+	}
+	if c.DNS.Strategy == "" {
+		c.DNS.Strategy = def.Strategy
+	}
+	fill := func(up *DNSUpstream, def DNSUpstream) {
+		if up.Tag == "" {
+			up.Tag = def.Tag
+		}
+		if up.Type == "" {
+			up.Type = def.Type
+		}
+	}
+	fill(&c.DNS.Domestic, def.Domestic)
+	fill(&c.DNS.Remote, def.Remote)
+	fill(&c.DNS.Bootstrap, def.Bootstrap)
+	fill(&c.DNS.Company, def.Company)
+}
+
 func (c *Config) Normalize() {
 	if c.Version == 0 {
 		c.Version = Version
@@ -496,9 +597,7 @@ func (c *Config) Normalize() {
 	if c.Node.Protocol == "" && c.Node.Server != "" {
 		c.Node.Protocol = "trojan"
 	}
-	if c.Upstream.Mode == "" {
-		c.Upstream = DefaultUpstream()
-	}
+	c.normalizeUpstream()
 	if !c.Split.Mode.Valid() {
 		c.Split.Mode = ModeSmart
 	}
@@ -523,9 +622,7 @@ func (c *Config) Normalize() {
 			c.Bridge.Policies[mode] = def
 		}
 	}
-	if c.DNS.Mode == "" {
-		c.DNS = DefaultDNSConfig()
-	}
+	c.normalizeDNS()
 	if len(c.Sources.Sources) == 0 {
 		c.Sources = DefaultSourceConfig()
 	}

@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -32,11 +33,18 @@ type ruleSetFile struct {
 	Rules   []map[string][]string `json:"rules"`
 }
 
+// UpdateSources downloads enabled rule sources. Only one update runs at a
+// time per process; it does not hold the system-operation lock, so long
+// downloads never block Apply or restore.
 func (s *Service) UpdateSources(ctx context.Context) (string, error) {
+	if !s.sourcesMu.TryLock() {
+		return "", fmt.Errorf("已有规则源更新在进行，请稍后再试")
+	}
+	defer s.sourcesMu.Unlock()
 	cfg := s.Config()
 	policy := cfg.Bridge.Policies[s.NetworkMode()]
 	useProxy := false
-	if policy.Exit == core.ExitCompany {
+	if policy.Exit == core.ExitCompany && cfg.Upstream.Mode != "direct" {
 		if probe, err := s.ProbeUpstream(); err == nil && probe.OK {
 			useProxy = true
 		}
@@ -68,22 +76,67 @@ func (s *Service) UpdateSources(ctx context.Context) (string, error) {
 		unchanged += u
 		failed += f
 	}
-	s.mu.Lock()
-	s.cfg.Sources = cfg.Sources
-	err := s.Store.Save(s.cfg)
-	s.mu.Unlock()
-	if err != nil {
+	held, partial := 0, 0
+	for _, source := range cfg.Sources.Sources {
+		if !source.Enabled {
+			continue
+		}
+		switch source.Status {
+		case sourceHeld:
+			held++
+		case sourcePartial:
+			partial++
+		}
+	}
+	if err := s.update(func(next *core.Config) error {
+		mergeSourceResults(&next.Sources, cfg.Sources)
+		return nil
+	}); err != nil {
 		return "", err
 	}
 	message := fmt.Sprintf("更新完成：%d 个来源变化，%d 个未变化", changed, unchanged)
 	if standby > 0 {
 		message += fmt.Sprintf("，%d 个备用源未使用", standby)
 	}
+	if held > 0 {
+		message += fmt.Sprintf("，%d 个因同类来源失败而保留上一版规则集", held)
+	}
+	if partial > 0 {
+		message += fmt.Sprintf("，%d 个以不完整规则集首次发布", partial)
+	}
 	if failed > 0 {
 		message += fmt.Sprintf("，%d 个失败", failed)
 		return message, fmt.Errorf("%d 个来源更新失败", failed)
 	}
 	return message, nil
+}
+
+const (
+	sourceHeld    = "held"
+	sourcePartial = "partial"
+)
+
+// mergeSourceResults copies download results into the current source list.
+// Sources edited meanwhile (URL or enabled flag changed, or removed) keep the
+// user's edit; their results are dropped.
+func mergeSourceResults(current *core.SourceConfig, results core.SourceConfig) {
+	type key struct {
+		category core.SourceCategory
+		name     string
+	}
+	byKey := map[key]core.Source{}
+	for _, source := range results.Sources {
+		byKey[key{source.Category, source.Name}] = source
+	}
+	for index := range current.Sources {
+		source := &current.Sources[index]
+		result, ok := byKey[key{source.Category, source.Name}]
+		if !ok || result.URL != source.URL || result.Enabled != source.Enabled {
+			continue
+		}
+		source.Count, source.Size = result.Count, result.Size
+		source.Status, source.Error, source.UpdatedAt = result.Status, result.Error, result.UpdatedAt
+	}
 }
 
 func (s *Service) updateTextCategory(ctx context.Context, client *http.Client, stateDir string, category core.SourceCategory, sources []*core.Source) (changed, unchanged, failed int, err error) {
@@ -121,6 +174,18 @@ func (s *Service) updateTextCategory(ctx context.Context, client *http.Client, s
 	if len(downloaded) == 0 {
 		return 0, 0, failed, nil
 	}
+	dir := filepath.Join(stateDir, "rulesets")
+	path := filepath.Join(dir, string(category)+".json")
+	previous, readErr := os.ReadFile(path)
+	if failed > 0 && readErr == nil {
+		// Publishing only the sources that succeeded would silently shrink a
+		// complete rule set; keep the last complete one until all succeed.
+		for _, source := range downloaded {
+			source.Status = sourceHeld
+			source.Error = "同类来源有失败，保留上一版规则集"
+		}
+		return 0, 0, failed, nil
+	}
 	values := make([]string, 0, len(merged))
 	for value := range merged {
 		values = append(values, value)
@@ -139,13 +204,10 @@ func (s *Service) updateTextCategory(ctx context.Context, client *http.Client, s
 		return 0, 0, failed + len(downloaded), marshalErr
 	}
 	payload = append(payload, '\n')
-	dir := filepath.Join(stateDir, "rulesets")
 	if mkErr := os.MkdirAll(dir, 0o750); mkErr != nil {
 		markSourceFailures(downloaded, mkErr)
 		return 0, 0, failed + len(downloaded), mkErr
 	}
-	path := filepath.Join(dir, string(category)+".json")
-	previous, readErr := os.ReadFile(path)
 	if readErr == nil && bytes.Equal(previous, payload) {
 		for _, source := range downloaded {
 			source.Status = "unchanged"
@@ -160,6 +222,11 @@ func (s *Service) updateTextCategory(ctx context.Context, client *http.Client, s
 	for _, source := range downloaded {
 		source.Status = "ready"
 		source.UpdatedAt = now
+		if failed > 0 {
+			// No earlier rule set exists, so a partial one is better than none.
+			source.Status = sourcePartial
+			source.Error = "同类来源有失败，已发布不完整规则集"
+		}
 	}
 	return len(downloaded), 0, failed, nil
 }
@@ -292,10 +359,8 @@ func sourceHTTPClient(up core.Upstream, useProxy bool) *http.Client {
 		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
 		Proxy:           http.ProxyFromEnvironment,
 	}
-	if useProxy && up.Host != "" && up.Port > 0 {
-		if u, err := url.Parse(fmt.Sprintf("http://%s:%d", up.Host, up.Port)); err == nil {
-			transport.Proxy = http.ProxyURL(u)
-		}
+	if proxy := upstreamProxyURL(up); useProxy && proxy != nil {
+		transport.Proxy = http.ProxyURL(proxy)
 	}
 	return &http.Client{
 		Timeout:   120 * time.Second,
@@ -310,6 +375,23 @@ func sourceHTTPClient(up core.Upstream, useProxy bool) *http.Client {
 			return nil
 		},
 	}
+}
+
+// upstreamProxyURL builds the proxy URL for the corporate upstream, keeping
+// its type (http or socks5) and credentials.
+func upstreamProxyURL(up core.Upstream) *url.URL {
+	if up.Host == "" || up.Port <= 0 {
+		return nil
+	}
+	scheme := "http"
+	if strings.EqualFold(up.Type, "socks5") {
+		scheme = "socks5"
+	}
+	proxy := &url.URL{Scheme: scheme, Host: net.JoinHostPort(up.Host, strconv.Itoa(up.Port))}
+	if up.Username != "" {
+		proxy.User = url.UserPassword(up.Username, up.Password)
+	}
+	return proxy
 }
 
 func fetch(ctx context.Context, client *http.Client, rawURL string) ([]byte, error) {

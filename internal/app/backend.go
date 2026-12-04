@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"fmt"
 
 	"github.com/robinhoo1973/causeway/internal/core"
@@ -16,6 +17,7 @@ type Backend interface {
 	TestNode() (CheckResult, error)
 	SaveUpstream(core.Upstream) error
 	SaveSplit(core.SplitConfig) error
+	SetSplitMode(core.SplitMode) error
 	SaveBridge(core.BridgeConfig) error
 	SaveDNS(core.DNSConfig) error
 	SaveLANGateway(core.LANGatewayConfig) error
@@ -31,6 +33,13 @@ type Backend interface {
 	DNSLeakTest() (LeakResult, error)
 	RestoreDNS() (string, error)
 	TrustNetwork(core.NetworkMode) error
+	DeleteNode(string) error
+	PinNetwork(core.NetworkMode) error
+	UnpinNetwork() error
+	// SaveSection replaces one config section (upstream, split, bridge, dns,
+	// lan, sources) from JSON; a non-empty rev must match the section's
+	// revision in Status or the save fails with CodeConflict.
+	SaveSection(section string, data json.RawMessage, rev string) error
 	Close() error
 }
 

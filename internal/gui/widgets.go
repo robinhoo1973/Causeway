@@ -16,6 +16,22 @@ func heading(text string) *widget.Label {
 	return label
 }
 
+// stateHeading colors a status title by its state so that a warning is
+// never shown in the success color.
+func stateHeading(text string, state color.Color) *widget.Label {
+	label := widget.NewLabel(text)
+	label.TextStyle = fyne.TextStyle{Bold: true}
+	switch state {
+	case colorAccent:
+		label.Importance = widget.SuccessImportance
+	case colorAmber:
+		label.Importance = widget.WarningImportance
+	case colorRed:
+		label.Importance = widget.DangerImportance
+	}
+	return label
+}
+
 func subheading(text string) *widget.Label {
 	label := widget.NewLabel(text)
 	label.TextStyle = fyne.TextStyle{Bold: true}

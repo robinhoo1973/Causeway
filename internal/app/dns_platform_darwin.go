@@ -49,8 +49,14 @@ func platformDNSBackup() (dnsBackup, error) {
 	return dnsBackup{Kind: "darwin-networksetup", Content: data}, nil
 }
 
-func platformApplyDNS(address string) error {
-	return fmt.Errorf("DNS 系统接管当前仅支持 Linux")
+func platformApplyDNS(address string) (dnsMethod, error) {
+	return dnsMethod{}, fmt.Errorf("DNS 系统接管当前仅支持 Linux")
+}
+
+// platformDNSRouted cannot be verified here: the system resolver is not
+// changed, and only queries that enter the TUN are hijacked.
+func platformDNSRouted(address string) (string, string) {
+	return LeakUnverified, "macOS 不修改系统 DNS，仅依赖 TUN 劫持进入隧道的 53 端口查询；当前 DNS " + platformNameserver()
 }
 
 func platformDNSRestore(backup dnsBackup) error {

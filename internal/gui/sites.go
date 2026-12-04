@@ -105,6 +105,19 @@ func (t *siteTileUI) setProbe(probe *app.SiteProbe) {
 	t.value.Refresh()
 }
 
+// siteProbeState caches the last probe so that page rebuilds and navigation
+// reuse it instead of probing again; only one probe runs at a time.
+type siteProbeState struct {
+	result  *app.SiteProbeResult
+	at      time.Time
+	err     error
+	running bool
+	tiles   map[string]*siteTileUI
+	status  *widget.Label
+}
+
+const siteProbeMaxAge = 5 * time.Minute
+
 func (ui *App) siteTilesPanel() fyne.CanvasObject {
 	tiles := make(map[string]*siteTileUI, len(siteTileOrder))
 	objects := make([]fyne.CanvasObject, 0, len(siteTileOrder))
@@ -113,42 +126,75 @@ func (ui *App) siteTilesPanel() fyne.CanvasObject {
 		tiles[item.key] = tile
 		objects = append(objects, tile.root)
 	}
-	status := muted("正在经当前通路检测…")
-	refresh := button("重新检测", widget.LowImportance, nil)
-	var running bool
-	run := func() {
-		if running {
-			return
-		}
-		running = true
-		status.SetText("正在经当前通路检测…")
-		for _, tile := range tiles {
-			tile.setProbe(nil)
-		}
-		go func() {
-			result, err := ui.svc.ProbeSites()
-			fyne.Do(func() {
-				running = false
-				if err != nil {
-					status.SetText("检测失败：" + err.Error())
-					return
-				}
-				for i := range result.Sites {
-					if tile := tiles[result.Sites[i].Key]; tile != nil {
-						tile.setProbe(&result.Sites[i])
-					}
-				}
-				via := "直连"
-				if result.Proxy {
-					via = "海外经本地代理 :2080 · 国内直连"
-				}
-				status.SetText("自动检测完成 · " + via + " · " + result.CheckedAt.Format("15:04:05"))
-			})
-		}()
+	ui.sites.tiles = tiles
+	ui.sites.status = muted("")
+	ui.renderSiteProbe()
+	if ui.sites.result == nil || time.Since(ui.sites.at) > siteProbeMaxAge {
+		ui.probeSites()
 	}
-	refresh.OnTapped = run
-	run()
-	header := container.NewBorder(nil, nil, status, refresh)
+	header := container.NewBorder(nil, nil, ui.sites.status, button("重新检测", widget.LowImportance, ui.probeSites))
 	grid := container.NewGridWithColumns(len(objects), objects...)
-	return panel("站点连通性", container.NewVBox(header, grid, muted("点击重新检测。绿 <1s；橙 ≥1s；红不可达。")))
+	return panel("站点连通性", container.NewVBox(header, grid, muted("结果缓存 5 分钟，点击重新检测刷新。绿 <1s；橙 ≥1s；红不可达。")))
+}
+
+// invalidatePathResults drops cached site-probe and DNS leak results after
+// actions that change the traffic path or DNS, and repaints what is shown, so
+// a stale PASS is never displayed for a path that no longer exists.
+func (ui *App) invalidatePathResults() {
+	ui.sites.result, ui.sites.err = nil, nil
+	ui.renderSiteProbe()
+	ui.leak = nil
+	ui.renderLeakResult()
+}
+
+func (ui *App) probeSites() {
+	if ui.sites.running {
+		return
+	}
+	ui.sites.running = true
+	ui.renderSiteProbe()
+	spawn(func() {
+		result, err := ui.svc.ProbeSites()
+		fyne.Do(func() {
+			ui.sites.running = false
+			ui.sites.err = err
+			if err == nil {
+				ui.sites.result, ui.sites.at = &result, time.Now()
+			}
+			ui.renderSiteProbe()
+		})
+	})
+}
+
+// renderSiteProbe paints the cached probe onto the tiles of the page that is
+// currently shown.
+func (ui *App) renderSiteProbe() {
+	state := &ui.sites
+	if state.status == nil {
+		return
+	}
+	for _, tile := range state.tiles {
+		tile.setProbe(nil)
+	}
+	switch {
+	case state.running:
+		state.status.SetText("正在经当前通路检测…")
+		return
+	case state.err != nil:
+		state.status.SetText("检测失败：" + state.err.Error())
+		return
+	case state.result == nil:
+		state.status.SetText("尚未检测；应用或切换通路后请点击「重新检测」")
+		return
+	}
+	for i := range state.result.Sites {
+		if tile := state.tiles[state.result.Sites[i].Key]; tile != nil {
+			tile.setProbe(&state.result.Sites[i])
+		}
+	}
+	via := "直连"
+	if state.result.Proxy {
+		via = "海外经本地代理 :2080 · 国内直连"
+	}
+	state.status.SetText("检测于 " + state.at.Format("15:04:05") + " · " + via)
 }

@@ -3,10 +3,14 @@ package gui
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/widget"
+
+	svcapp "github.com/robinhoo1973/causeway/internal/app"
+	"github.com/robinhoo1973/causeway/internal/core"
 )
 
 func (ui *App) pageDNS() fyne.CanvasObject {
@@ -15,157 +19,147 @@ func (ui *App) pageDNS() fyne.CanvasObject {
 	enabled.SetChecked(dns.Enabled)
 	mode := widget.NewSelect([]string{"hijack", "native", "disabled"}, nil)
 	mode.SetSelected(firstNonEmpty(dns.Mode, "hijack"))
-	apply := button("保存并应用", widget.HighImportance, func() {
-		dns.Enabled = enabled.Checked
-		dns.Mode = mode.Selected
-		if err := ui.svc.SaveDNS(dns); err != nil {
-			ui.err("保存 DNS 失败", err)
-			return
-		}
-		if _, err := ui.svc.Apply(); err != nil {
-			ui.err("应用 DNS 失败", err)
-			return
-		}
-		ui.info("DNS 已应用", "运行配置已更新；TUN 接管将在服务重启后生效。")
-		ui.refresh()
-	})
+	apply := button("保存并应用", widget.HighImportance, nil)
+	apply.OnTapped = func() {
+		next := ui.status.DNS
+		next.Enabled = enabled.Checked
+		next.Mode = mode.Selected
+		ui.background(apply, func() func() {
+			if err := ui.svc.SaveDNS(next); err != nil {
+				return func() { ui.err("保存 DNS 失败", err) }
+			}
+			result, err := ui.svc.Apply()
+			return func() {
+				ui.invalidatePathResults()
+				ui.refresh()
+				if err != nil {
+					ui.err("DNS 已保存，但应用失败", err)
+					return
+				}
+				ui.info("DNS 已应用", result.Message)
+			}
+		})
+	}
 
-	serviceActive := false
-	for _, svc := range ui.status.Services {
-		if svc.Name == "causeway.service" && svc.OK {
-			serviceActive = true
-			break
-		}
+	running := dataPlaneRunning(ui.status)
+	takeover := dns.Enabled && dns.Mode == "hijack"
+	stateColor, stateTitle, stateChip, tone := colorMuted, "DNS 未接管", "未接管", "mixed"
+	stateBody := "DNS 接管已关闭或模式不是 hijack；系统继续使用原 DNS。"
+	switch {
+	case takeover && running:
+		stateColor, stateTitle, stateChip, tone = colorAccent, "DNS 接管中", "TUN · hijack", "direct"
+		stateBody = "系统 DNS 指向 TUN，解析按下方规则分流。实际是否泄漏请在「泄漏防护」运行测试。"
+	case takeover:
+		stateColor, stateTitle = colorAmber, "已启用，但数据面未运行"
+		stateBody = "causeway.service 未运行，DNS 接管尚未生效；点击「保存并应用」或启动服务。"
 	}
-	dnsActive := dns.Enabled && serviceActive
-	stateColor := colorMuted
-	stateTitle := "DNS 未接管"
-	stateBody := "causeway.service 未运行或 DNS 接管已关闭；保存并应用后生效。"
-	stateChip := "未接管"
-	dotTone := "mixed"
-	if dnsActive {
-		stateColor = colorAccent
-		stateTitle = "DNS 接管中"
-		stateBody = "系统 DNS 已指向 TUN；硬编码 53 与 DoT 由 TUN/防火墙拦截。公司内网域名仍走原 DNS。"
-		stateChip = "TUN · hijack"
-		dotTone = "direct"
-	}
+	onOff := map[bool]string{true: "开启", false: "关闭"}
 	statusTab := container.NewVBox(
 		panel("接管状态", container.NewVBox(
-			container.NewHBox(statusDot(stateColor), heading(stateTitle), chip(stateChip, dotTone)),
-			body(stateBody),
+			container.NewHBox(statusDot(stateColor), stateHeading(stateTitle, stateColor), chip(stateChip, tone)),
+			wrappedBody(stateBody),
 			kv("TUN", dns.TUNAddress, "DNS 地址", dns.DNSAddress,
-				"严格路由", map[bool]string{true: "开启", false: "关闭"}[dns.StrictRoute],
-				"失败关闭", map[bool]string{true: "开启", false: "关闭"}[dns.FailClosed]),
+				"严格路由", onOff[dns.StrictRoute],
+				"解析策略", firstNonEmpty(dns.Strategy, "prefer_ipv4")),
 		)),
-		panel("解析顺序", dataTable([]string{"匹配", "动作", "目标"}, [][]string{
-			{"私有 / 公司内网", "直连", "原 DNS"},
-			{"中国域名", "直连", "223.5.5.5 · UDP"},
-			{"广告域名", "DROP", "reject · method=drop"},
-			{"海外 / 默认", "代理", "1.1.1.1 · DoH → Trojan"},
-		})),
 	)
 
 	domestic := entry(dns.Domestic.Address)
 	remote := entry(dns.Remote.Address)
 	bootstrap := entry(dns.Bootstrap.Address)
 	company := entry(dns.Company.Address)
+	saveUpstreams := button("保存上游", widget.HighImportance, nil)
+	saveUpstreams.OnTapped = func() {
+		next := ui.status.DNS
+		next.Domestic.Address = trimmed(domestic)
+		next.Remote.Address = trimmed(remote)
+		next.Bootstrap.Address = trimmed(bootstrap)
+		next.Company.Address = trimmed(company)
+		next.Company.Enabled = next.Company.Address != ""
+		ui.saveDNS(saveUpstreams, next, "DNS 上游配置已写入；点击「保存并应用」后生效。")
+	}
 	upstreamTab := container.NewVBox(
-		panel("国内 DNS", container.NewVBox(field("地址", domestic), muted("UDP · detour direct"))),
-		panel("远端 DNS", container.NewVBox(field("地址", remote), muted("DoH · detour proxy · bootstrap"))),
+		panel("国内 DNS", container.NewVBox(field("地址", domestic), muted("UDP · 直连"))),
+		panel("远端 DNS", container.NewVBox(field("地址", remote), muted("DoH · 经节点 · 用 Bootstrap 解析主机名"))),
 		panel("Bootstrap DNS", container.NewVBox(field("地址", bootstrap), muted("直连；用于解析远端 DoH 主机名。"))),
-		panel("公司内网 DNS", container.NewVBox(field("地址", company), muted("公司网络优先；私有域名不送远端。"))),
-		button("保存上游", widget.HighImportance, func() {
-			dns.Domestic.Address = domestic.Text
-			dns.Remote.Address = remote.Text
-			dns.Bootstrap.Address = bootstrap.Text
-			dns.Company.Address = company.Text
-			dns.Company.Enabled = company.Text != ""
-			if err := ui.svc.SaveDNS(dns); err != nil {
-				ui.err("保存失败", err)
-				return
-			}
-			ui.info("已保存", "DNS 上游配置已写入。")
-			ui.refresh()
-		}),
+		panel("公司内网 DNS", container.NewVBox(field("地址", company), muted("留空表示不使用；网络策略 DNS 为「原 DNS」时作为默认解析。"))),
+		saveUpstreams,
 	)
 
 	rulesTab := container.NewVBox(
-		panel("DNS 分流规则", dataTable([]string{"#", "匹配", "来源", "动作", "目标"}, [][]string{
-			{"01", "私有 / 公司内网", "private-domains", "直连", "原 DNS"},
-			{"02", "中国域名", "geosite-cn + chnlist", "直连", "223.5.5.5"},
-			{"03", "广告域名", "geosite-ads + adlist", "DROP", "reject drop"},
-			{"04", "海外 / 非中国", "geolocation-!cn", "代理", "1.1.1.1 DoH"},
-			{"05", "默认", "final", "代理", "remote"},
-		})),
-		muted("rule_set 未就绪时不参与匹配；DNS 拒绝后流量层仍以 reject 兜底。"),
+		panel("解析顺序（当前网络模式："+ui.status.NetworkMode.Label()+"）", dataTable([]string{"#", "匹配", "动作", "解析服务器"}, dnsRuleRows(ui.status))),
+		wrappedMuted("规则集未就绪时对应行不参与匹配；DNS 接管关闭时以上规则都不生效。"),
 	)
 
-	ipv6 := checkbox("IPv6 解析", dns.IPv6)
+	// These options are saved but the runtime config does not use them yet.
+	ipv6 := checkbox("IPv6 解析（尚未生效）", dns.IPv6)
 	fakeIP := checkbox("FakeIP", dns.FakeIP)
-	cache := checkbox("DNS 缓存", dns.Cache)
-	failClosed := checkbox("失败关闭", dns.FailClosed)
-	blockDoT := checkbox("阻断 DoT 853", dns.BlockDoT)
-	blockDoH := checkbox("阻断已知 DoH", dns.BlockKnownDoH)
-	portal := checkbox("门户放行", dns.PortalBypass)
+	cache := checkbox("DNS 缓存（尚未生效）", dns.Cache)
+	failClosed := checkbox("失败关闭（尚未生效）", dns.FailClosed)
+	blockDoT := checkbox("阻断 DoT 853（尚未生效）", dns.BlockDoT)
+	blockDoH := checkbox("阻断已知 DoH（尚未生效）", dns.BlockKnownDoH)
+	portal := checkbox("门户放行（尚未生效）", dns.PortalBypass)
 	strict := checkbox("strict_route", dns.StrictRoute)
-	protectTab := container.NewVBox(
-		panel("防泄漏", container.NewVBox(
-			ipv6, fakeIP, cache, failClosed, blockDoT, blockDoH, portal, strict,
-		)),
-		panel("泄漏测试", container.NewVBox(
-			container.NewHBox(statusDot(colorMuted), body("尚未测试")),
-			body("点击重新测试；检查 TUN、53/853 出口与系统 DNS。"),
-			container.NewHBox(
-				button("重新测试", widget.MediumImportance, func() {
-					result, err := ui.svc.DNSLeakTest()
-					if err != nil {
-						ui.err("泄漏测试失败", err)
-						return
-					}
-					var b strings.Builder
-					for _, check := range result.Checks {
-						status := "FAIL"
-						if check.OK {
-							status = "PASS"
-						}
-						fmt.Fprintf(&b, "%-4s %-18s %s\n", status, check.Name, check.Detail)
-					}
-					ui.showOutput("DNS 泄漏测试", b.String())
-				}),
-				button("恢复系统 DNS", widget.DangerImportance, func() {
-					message, err := ui.svc.RestoreDNS()
+	saveProtect := button("保存防护设置", widget.HighImportance, nil)
+	saveProtect.OnTapped = func() {
+		next := ui.status.DNS
+		next.IPv6 = ipv6.Checked
+		next.FakeIP = fakeIP.Checked
+		next.Cache = cache.Checked
+		next.FailClosed = failClosed.Checked
+		next.BlockDoT = blockDoT.Checked
+		next.BlockKnownDoH = blockDoH.Checked
+		next.PortalBypass = portal.Checked
+		next.StrictRoute = strict.Checked
+		ui.saveDNS(saveProtect, next, "DNS 防护设置已写入；点击「保存并应用」后生效。")
+	}
+
+	ui.leakBox = container.NewVBox()
+	ui.renderLeakResult()
+	leakTest := button("运行泄漏测试", widget.MediumImportance, nil)
+	leakTest.OnTapped = func() {
+		ui.background(leakTest, func() func() {
+			result, err := ui.svc.DNSLeakTest()
+			return func() {
+				if err != nil {
+					ui.err("泄漏测试失败", err)
+					return
+				}
+				ui.leak, ui.leakAt = &result, time.Now()
+				ui.renderLeakResult()
+			}
+		})
+	}
+	restore := button("恢复系统 DNS", widget.DangerImportance, nil)
+	restore.OnTapped = func() {
+		ui.confirm("恢复系统 DNS", "将把系统 DNS 设置恢复为接管前的备份。数据面仍在运行时，下次「应用变更」或服务重启会再次接管。确定继续？", "恢复", func() {
+			ui.background(restore, func() func() {
+				message, err := ui.svc.RestoreDNS()
+				return func() {
+					ui.invalidatePathResults()
+					ui.refresh()
 					if err != nil {
 						ui.err("恢复失败", err)
 						return
 					}
 					ui.info("已恢复", message)
-				}),
-			),
+				}
+			})
+		})
+	}
+	protectTab := container.NewVBox(
+		panel("防泄漏", container.NewVBox(
+			ipv6, fakeIP, cache, failClosed, blockDoT, blockDoH, portal, strict,
+			wrappedMuted("标注「尚未生效」的选项会保存到配置，但当前版本的运行配置还不使用它们；泄漏测试会把它们标为「未验证」。"),
+			saveProtect,
+		)),
+		panel("泄漏测试", container.NewVBox(
+			ui.leakBox,
+			container.NewHBox(leakTest, restore),
 		)),
 	)
 
-	saveProtect := button("保存防护设置", widget.HighImportance, func() {
-		dns.IPv6 = ipv6.Checked
-		dns.FakeIP = fakeIP.Checked
-		dns.Cache = cache.Checked
-		dns.FailClosed = failClosed.Checked
-		dns.BlockDoT = blockDoT.Checked
-		dns.BlockKnownDoH = blockDoH.Checked
-		dns.PortalBypass = portal.Checked
-		dns.StrictRoute = strict.Checked
-		dns.Enabled = enabled.Checked
-		dns.Mode = mode.Selected
-		if err := ui.svc.SaveDNS(dns); err != nil {
-			ui.err("保存失败", err)
-			return
-		}
-		ui.info("已保存", "DNS 防护设置已写入。")
-		ui.refresh()
-	})
-	protectTab.Add(saveProtect)
-
-	tabs := container.NewAppTabs(
+	tabs := ui.tabs("dns",
 		container.NewTabItem("运行状态", statusTab),
 		container.NewTabItem("上游配置", upstreamTab),
 		container.NewTabItem("分流规则", rulesTab),
@@ -178,6 +172,100 @@ func (ui *App) pageDNS() fyne.CanvasObject {
 		)),
 		tabs,
 	)
+}
+
+func (ui *App) saveDNS(btn *widget.Button, dns core.DNSConfig, message string) {
+	ui.background(btn, func() func() {
+		err := ui.svc.SaveDNS(dns)
+		return func() {
+			if err != nil {
+				ui.err("保存 DNS 失败", err)
+				return
+			}
+			ui.invalidatePathResults()
+			ui.info("已保存", message)
+			ui.refresh()
+		}
+	})
+}
+
+func (ui *App) renderLeakResult() {
+	if ui.leakBox == nil {
+		return
+	}
+	ui.leakBox.Objects = []fyne.CanvasObject{ui.leakResultView()}
+	ui.leakBox.Refresh()
+}
+
+// leakResultView renders the last leak test; "unverified" checks are shown
+// as such and never as passed.
+func (ui *App) leakResultView() fyne.CanvasObject {
+	if ui.leak == nil {
+		return container.NewVBox(
+			container.NewHBox(statusDot(colorMuted), body("尚未测试")),
+			wrappedMuted("测试检查数据面、TUN 与 DNS 接管配置；无法在当前平台确认的保护会标为「未验证」。应用、恢复 DNS、停止或重启服务后需要重新测试。"),
+		)
+	}
+	failed, unverified := 0, 0
+	rows := make([][]string, 0, len(ui.leak.Checks))
+	for _, check := range ui.leak.Checks {
+		state := "PASS"
+		switch {
+		case check.Status == svcapp.LeakUnverified:
+			state = "未验证"
+			unverified++
+		case !check.OK || check.Status == svcapp.LeakFail:
+			state = "FAIL"
+			failed++
+		}
+		rows = append(rows, []string{state, check.Name, check.Detail})
+	}
+	color, summary := colorAccent, "全部通过"
+	switch {
+	case failed > 0:
+		color, summary = colorRed, fmt.Sprintf("发现问题 · %d 项失败", failed)
+	case unverified > 0:
+		color, summary = colorAmber, fmt.Sprintf("未完全验证 · %d 项无法验证", unverified)
+	}
+	return container.NewVBox(
+		container.NewHBox(statusDot(color), subheading(summary), muted("测试于 "+ui.leakAt.Format("15:04:05"))),
+		dataTable([]string{"结果", "检查项", "说明"}, rows),
+		wrappedMuted("「未验证」表示当前平台或运行时无法确认该保护，不代表已生效。"),
+	)
+}
+
+// dnsRuleRows mirrors the DNS rules that core.buildDNS generates.
+func dnsRuleRows(status svcapp.ServiceStatus) [][]string {
+	dns := status.DNS
+	domestic := firstNonEmpty(dns.Domestic.Address, "未配置")
+	remote := firstNonEmpty(dns.Remote.Address, "未配置") + " · 经节点"
+	rows := [][]string{
+		{"门户 / 本地域名", "直连解析", domestic},
+		{"中国域名（chnlist / geosite-cn）", "直连解析", domestic},
+	}
+	if status.Split.Adblock {
+		rows = append(rows, []string{"广告域名（adlist / geosite-ads）", "拦截", "DROP"})
+	}
+	rows = append(rows, []string{"海外域名（gfwlist / geolocation-!cn）", "经节点解析", remote})
+	policy := activePolicy(status)
+	final := []string{"其余域名", "经节点解析", remote}
+	switch {
+	case policy.DNS == core.DNSBlock:
+		final = []string{"其余域名", "拦截", "网络策略 DNS 为阻断"}
+	case policy.DNS == core.DNSDomestic:
+		final = []string{"其余域名", "直连解析", domestic}
+	case policy.DNS == core.DNSCompany && dns.Company.Enabled && dns.Company.Address != "":
+		final = []string{"其余域名", "公司 DNS", dns.Company.Address}
+	}
+	rows = append(rows, final)
+	for i := range rows {
+		rows[i] = append([]string{fmt.Sprintf("%02d", i+1)}, rows[i]...)
+	}
+	return rows
+}
+
+func trimmed(e *widget.Entry) string {
+	return strings.TrimSpace(e.Text)
 }
 
 func entry(value string) *widget.Entry {

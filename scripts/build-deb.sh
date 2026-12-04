@@ -48,7 +48,7 @@ Homepage: https://github.com/robinhoo1973/Causeway
 Description: Cross-platform network path console
  Causeway manages trojan/vless/vmess/ss/hysteria2/tuic/socks/http nodes, five-mode split routing, user policy,
  rule sources, DNS takeover and company/home/hotel/unknown network policies.
- It provides a Fyne desktop GUI and a Bubble Tea TUI in one binary.
+ It provides a Fyne desktop GUI, a loopback web console and a CLI in one binary.
  .
  sing-box 1.14.6 is embedded in the causeway binary; no separate engine is required.
 CONTROL

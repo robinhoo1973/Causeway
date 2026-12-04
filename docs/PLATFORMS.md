@@ -4,15 +4,15 @@
 
 | 平台 | 界面 | 数据面 | 权限 |
 |---|---|---|---|
-| Linux | GUI / TUI / Web | systemd + 内嵌 sing-box TUN；LAN 网关 | 普通用户 + sudo askpass |
-| Windows | GUI / TUI / Web | 进程管理 + 内嵌 sing-box TUN | UAC 提权 |
-| macOS | GUI / TUI / Web | 进程管理 + 内嵌 sing-box TUN | 普通用户 + sudo askpass |
+| Linux | GUI / Web / CLI | systemd + 内嵌 sing-box TUN；LAN 网关 | 普通用户 + sudo askpass |
+| Windows | GUI / Web / CLI | 进程管理 + 内嵌 sing-box TUN | UAC 提权 |
+| macOS | GUI / Web / CLI | 进程管理 + 内嵌 sing-box TUN | 普通用户 + sudo askpass |
 
 Linux 已做完整端到端测试；LAN 网关（nftables + 策略路由）仅在 Linux 实现。Windows/macOS 适配层已加入，非 GUI 包通过交叉编译检查，GUI 需要对应平台 CGO 工具链。`.github/workflows/platform-build.yml` 会在 macOS/Windows runner 上构建原生二进制；当前开发主机不是 Windows/macOS，仍需在对应系统做真机连通性验收。
 
 ## Windows
 
-- 启动 GUI/TUI/Web/写命令时，如果进程不是管理员，使用 UAC 重新启动自身。
+- 启动 GUI/Web/写命令时，如果进程不是管理员，使用 UAC 重新启动自身；未知命令直接报错退出，不触发 UAC。
 - 数据面由同一个 `causeway.exe dataplane` 子进程启动，运行日志在状态目录的 `dataplane.log`。
 - 路径：`%ProgramData%\Causeway\config|state|run`。
 - TUN 所需的 wintun 驱动已嵌入二进制，不需要额外的 `wintun.dll`。

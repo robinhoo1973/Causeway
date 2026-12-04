@@ -75,3 +75,46 @@ func TestSourceConfigReadyCountsUnchanged(t *testing.T) {
 		t.Fatalf("Ready() = %d, want 2", got)
 	}
 }
+
+func TestTextSourcesPartialFailureHoldsPreviousRuleSet(t *testing.T) {
+	good := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("a.com\n"))
+	}))
+	defer good.Close()
+	bad := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "down", http.StatusBadGateway)
+	}))
+	defer bad.Close()
+	stateDir := t.TempDir()
+	path := filepath.Join(stateDir, "rulesets", string(core.SourceChnlist)+".json")
+	sources := func() []*core.Source {
+		return []*core.Source{
+			{Category: core.SourceChnlist, Name: "good", URL: good.URL, Enabled: true},
+			{Category: core.SourceChnlist, Name: "bad", URL: bad.URL, Enabled: true},
+		}
+	}
+
+	// No earlier rule set: publish what succeeded and say it is partial.
+	first := sources()
+	changed, _, failed, err := (&Service{}).updateTextCategory(context.Background(), good.Client(), stateDir, core.SourceChnlist, first)
+	if err != nil || changed != 1 || failed != 1 || first[0].Status != sourcePartial || first[1].Status != "failed" {
+		t.Fatalf("first: changed=%d failed=%d err=%v statuses=%q/%q", changed, failed, err, first[0].Status, first[1].Status)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("partial rule set not published: %v", err)
+	}
+
+	// An earlier rule set exists: keep it rather than publish a shrunken one.
+	complete := []byte("{\"version\":1,\"rules\":[{\"domain_suffix\":[\"a.com\",\"z.com\"]}]}\n")
+	if err := os.WriteFile(path, complete, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	second := sources()
+	changed, unchanged, failed, err := (&Service{}).updateTextCategory(context.Background(), good.Client(), stateDir, core.SourceChnlist, second)
+	if err != nil || changed != 0 || unchanged != 0 || failed != 1 || second[0].Status != sourceHeld {
+		t.Fatalf("second: changed=%d unchanged=%d failed=%d err=%v status=%q", changed, unchanged, failed, err, second[0].Status)
+	}
+	if data, _ := os.ReadFile(path); string(data) != string(complete) {
+		t.Fatalf("previous rule set replaced: %s", data)
+	}
+}

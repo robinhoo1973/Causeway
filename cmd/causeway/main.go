@@ -3,11 +3,14 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 	"os/signal"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -20,7 +23,6 @@ import (
 	"github.com/robinhoo1973/causeway/internal/gui"
 	"github.com/robinhoo1973/causeway/internal/langateway"
 	"github.com/robinhoo1973/causeway/internal/platform"
-	"github.com/robinhoo1973/causeway/internal/tui"
 	"github.com/robinhoo1973/causeway/internal/version"
 	"github.com/robinhoo1973/causeway/internal/webui"
 )
@@ -35,6 +37,15 @@ func main() {
 		return
 	}
 	command := os.Args[1]
+	if command == "help" || command == "--help" || command == "-h" {
+		usage()
+		return
+	}
+	// Reject unknown commands before UAC elevation or loading config.
+	if !commands[command] {
+		fmt.Fprintf(os.Stderr, "未知命令：%s（运行 causeway help 查看可用命令）\n", command)
+		os.Exit(2)
+	}
 	if runtime.GOOS == "windows" && needsWindowsElevation(command) && !platform.IsElevated() {
 		started, err := platform.RelaunchElevated(os.Args[1:])
 		if err != nil {
@@ -53,22 +64,22 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
-	case "tui":
-		if err := tui.Run(); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
 	case "web":
-		addr := "127.0.0.1:8787"
-		if len(os.Args) > 2 {
-			addr = os.Args[2]
+		opts, err := parseWebArgs(os.Args[2:])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
 		}
-		if err := webui.Run(addr); err != nil {
+		if err := webui.Run(opts); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
 	case "status":
 		status := svc.Status()
+		if len(os.Args) > 2 && os.Args[2] == "--brief" {
+			printBriefStatus(status)
+			break
+		}
 		data, _ := json.MarshalIndent(status, "", "  ")
 		fmt.Println(string(data))
 	case "test":
@@ -82,12 +93,17 @@ func main() {
 			os.Exit(1)
 		}
 	case "runtime":
-		path, _, err := svc.BuildRuntime()
+		// Service start hook (ExecStartPre): publish the checked runtime, or
+		// keep the last good one when the saved config fails the check.
+		result, err := svc.DeployRuntime()
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
-		fmt.Println(path)
+		if result.Warning != "" {
+			fmt.Fprintln(os.Stderr, "警告："+result.Warning)
+		}
+		fmt.Println(result.Path)
 	case "apply":
 		result, err := svc.Apply()
 		if err != nil {
@@ -103,6 +119,15 @@ func main() {
 		}
 		fmt.Println(message)
 	case "nodes":
+		if len(os.Args) > 2 && os.Args[2] == "rm" {
+			if len(os.Args) != 4 {
+				fmt.Fprintln(os.Stderr, "usage: causeway nodes rm <node-name>")
+				os.Exit(2)
+			}
+			exitOnError(svc.DeleteNode(os.Args[3]))
+			fmt.Printf("已删除节点「%s」\n", os.Args[3])
+			break
+		}
 		if len(os.Args) > 2 && os.Args[2] == "import" {
 			if len(os.Args) < 4 {
 				fmt.Fprintln(os.Stderr, "usage: causeway nodes import <nodes.json>")
@@ -174,10 +199,16 @@ func main() {
 		}
 	case "import":
 		if len(os.Args) < 3 {
-			fmt.Fprintln(os.Stderr, "usage: causeway import 'trojan://...'")
+			fmt.Fprintln(os.Stderr, "usage: causeway import 'trojan://...' | causeway import -")
 			os.Exit(2)
 		}
-		view, err := svc.ImportNode(os.Args[2])
+		link := os.Args[2]
+		if link == "-" {
+			// Reading the link from stdin keeps its password out of the
+			// shell history and the process list.
+			link = readStdinLine()
+		}
+		view, err := svc.ImportNode(link)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
@@ -191,12 +222,30 @@ func main() {
 		}
 		fmt.Println(message)
 	case "network":
-		state, err := svc.ReconcileNetwork()
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+		runNetwork(svc)
+	case "mode":
+		runMode(svc)
+	case "config":
+		runConfig(svc)
+	case "service":
+		runService(svc)
+	case "logs":
+		lines := 200
+		if len(os.Args) > 2 {
+			if len(os.Args) != 4 || os.Args[2] != "-n" {
+				fmt.Fprintln(os.Stderr, "usage: causeway logs [-n <lines>]")
+				os.Exit(2)
+			}
+			n, err := strconv.Atoi(os.Args[3])
+			if err != nil || n < 1 {
+				fmt.Fprintln(os.Stderr, "行数必须是正整数")
+				os.Exit(2)
+			}
+			lines = n
 		}
-		fmt.Printf("%s · %s · %s\n", state.Mode.Label(), state.Fingerprint, state.Detail)
+		text, err := svc.Logs(lines)
+		exitOnError(err)
+		fmt.Print(text)
 	case "lan":
 		runLAN(svc)
 	case "dns":
@@ -224,8 +273,19 @@ func main() {
 	case "version", "--version", "-v":
 		fmt.Println("causeway", version.Version, "build", version.BuildNumber())
 	default:
-		usage()
+		fmt.Fprintf(os.Stderr, "命令 %s 没有处理分支\n", command)
+		os.Exit(2)
 	}
+}
+
+// commands must list every top-level command handled by the switch in main.
+var commands = map[string]bool{
+	"gui": true, "web": true,
+	"status": true, "test": true, "runtime": true, "apply": true, "migrate": true,
+	"nodes": true, "use": true, "import": true, "sources": true, "network": true,
+	"mode": true, "config": true, "service": true, "logs": true,
+	"lan": true, "dns": true, "dataplane": true, "helper": true, "daemon": true,
+	"version": true, "--version": true, "-v": true,
 }
 
 func usage() {
@@ -233,21 +293,35 @@ func usage() {
 
 usage:
   causeway gui
-  causeway tui
-  causeway status
-  causeway test
-  causeway apply
-  causeway import 'trojan://...'
+  causeway web [127.0.0.1:8787] [--no-browser] [--insecure-listen]
+  causeway status [--brief]
+  causeway test                         检查当前配置能否被引擎接受
+  causeway apply                        应用已保存的配置并重启数据面
+  causeway import 'trojan://...'        导入并启用节点（用 - 从标准输入读取）
   causeway nodes
   causeway nodes import <nodes.json>
+  causeway nodes rm <node-name>
   causeway use <node-name> [--apply]
+  causeway mode [smart|overseas|travel|global|direct] [--apply]
+  causeway network [detect]             立即检测网络并按需切换
+  causeway network show
+  causeway network pin <office|home|hotel|unknown> [--apply]
+  causeway network unpin
+  causeway config get <upstream|split|bridge|dns|lan|sources>
+  causeway config set <section> <file|-> [--rev <revision>] [--apply]
+  causeway service status|stop
+  causeway service restart [causeway.service|causewayd.service]
+  causeway logs [-n <lines>]
+  causeway sources                      立即更新规则源
   causeway lan enable --interface br-lan --cidr 192.168.50.0/24
   causeway lan disable
   causeway lan status [--json]
   causeway lan interfaces
   causeway dns apply|backup|restore
   causeway dataplane
-  causeway version`)
+  causeway version
+
+保存的修改在 apply、服务重启或网络模式切换时生效；未加 --apply 时只保存。`)
 }
 
 func runDNS(svc *app.Service) {
@@ -270,9 +344,11 @@ func runDNS(svc *app.Service) {
 		}
 		fmt.Println(path)
 	case "restore":
-		message, err := svc.RestoreDNS()
+		// Also the ExecStopPost hook, which runs while a stop or restart
+		// holds the deploy lock, so it must not take that lock.
+		message, err := svc.RestoreDNSHook()
 		if err != nil {
-			if os.IsNotExist(err) {
+			if errors.Is(err, fs.ErrNotExist) {
 				return
 			}
 			fmt.Fprintln(os.Stderr, err)
@@ -401,37 +477,59 @@ func langatewayEndpoint(status langateway.Status) string {
 	return status.DNSEndpoint
 }
 
+// runDaemon re-detects the network periodically (and on SIGHUP) and
+// redeploys the data plane when the mode changes. Publishing the runtime is
+// left to apply and the service start hook.
 func runDaemon(svc *app.Service) {
-	write := func() {
-		path, _, err := svc.BuildRuntime()
-		if err != nil {
-			log.Printf("runtime build failed: %v", err)
-			return
+	interval := func() time.Duration {
+		seconds := svc.Config().Upstream.IntervalSeconds
+		if seconds < 30 {
+			seconds = 30
 		}
-		log.Printf("runtime written: %s", path)
+		return time.Duration(seconds) * time.Second
 	}
-	write()
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	var last app.NetworkState
+	check := func() {
+		state, err := svc.AutoReconcileNetwork()
+		if err != nil {
+			log.Printf("network reconcile failed: %v", err)
+		}
+		if state.Mode != last.Mode || state.Pinned != last.Pinned || state.Candidate != last.Candidate || state.Inconclusive != last.Inconclusive {
+			log.Printf("network: %s · %s", state.Mode, state.Detail)
+		}
+		last = state
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	ticker := time.NewTicker(90 * time.Second)
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	defer signal.Stop(hup)
+	current := interval()
+	ticker := time.NewTicker(current)
 	defer ticker.Stop()
+	log.Printf("causeway daemon started; network check every %s", current)
+	check()
 	for {
 		select {
 		case <-ctx.Done():
 			log.Print("causeway daemon stopped")
 			return
+		case <-hup:
+			check()
 		case <-ticker.C:
-			if _, err := svc.ReconcileNetwork(); err != nil {
-				log.Printf("network reconcile failed: %v", err)
-			}
-			write()
+			check()
+		}
+		if next := interval(); next != current {
+			current = next
+			ticker.Reset(current)
+			log.Printf("network check interval changed to %s", current)
 		}
 	}
 }
 
 func needsWindowsElevation(command string) bool {
 	switch command {
-	case "version", "--version", "-v", "help", "--help", "-h", "askpass":
+	case "version", "--version", "-v":
 		return false
 	default:
 		return true
@@ -443,11 +541,9 @@ func requireRoot(command string) {
 		return
 	}
 	switch command {
-	case "import", "apply", "sources", "network", "migrate", "daemon", "test", "dataplane", "nodes", "use", "lan", "dns":
+	case "import", "apply", "sources", "network", "migrate", "daemon", "test", "dataplane", "nodes", "use", "lan", "dns",
+		"mode", "config", "service", "logs":
 		fmt.Fprintln(os.Stderr, "需要 root 权限：sudo causeway "+command)
-		if command == "gui" {
-			fmt.Fprintln(os.Stderr, "GUI 保留显示环境：sudo -E causeway gui")
-		}
 		os.Exit(2)
 	}
 }
@@ -459,4 +555,25 @@ func runAskpass() {
 		os.Exit(1)
 	}
 	fmt.Println(password)
+}
+
+func parseWebArgs(args []string) (webui.Options, error) {
+	opts := webui.Options{Addr: "127.0.0.1:8787", OpenBrowser: true}
+	addrSet := false
+	for _, arg := range args {
+		switch {
+		case arg == "--insecure-listen":
+			opts.AllowRemote = true
+		case arg == "--no-browser":
+			opts.OpenBrowser = false
+		case strings.HasPrefix(arg, "-"):
+			return opts, fmt.Errorf("未知参数 %s；用法: causeway web [地址:端口] [--no-browser] [--insecure-listen]", arg)
+		case !addrSet:
+			opts.Addr = arg
+			addrSet = true
+		default:
+			return opts, fmt.Errorf("多余参数 %s；用法: causeway web [地址:端口] [--no-browser] [--insecure-listen]", arg)
+		}
+	}
+	return opts, nil
 }

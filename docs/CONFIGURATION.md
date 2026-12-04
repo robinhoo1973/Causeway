@@ -1,6 +1,6 @@
 # 配置参考
 
-主配置：`/etc/causeway/config.json`（0600）。所有字段由 GUI/TUI/Web 或 CLI 写入；也可以手工编辑后执行 `causeway test` 和 `causeway apply`。
+主配置：`/etc/causeway/config.json`（0600）。所有字段由 GUI/Web 或 CLI 写入；也可以手工编辑后执行 `causeway test` 和 `causeway apply`。
 
 ## 节点
 
@@ -26,7 +26,7 @@ sudo causeway import 'trojan://password@example.com:443?sni=example.com&type=ws&
 sudo causeway test
 ```
 
-凭据在 `NodeView` 中掩码：界面不会展示已保存密码/UUID 明文。
+凭据在 `NodeView` 中掩码为 `***`：界面不会展示已保存密码/UUID 明文。保存节点时，密码、UUID、obfs 密码留空或为 `***` 表示沿用同一节点（同名、同协议、同服务器）已保存的值；更换服务器或协议时必须重新输入，否则保存失败（“更换服务器或协议时需要重新输入凭据”）。
 
 已保存节点放在 `nodes` 数组，`node` 是当前活动节点：
 
@@ -49,7 +49,7 @@ sudo causeway use 'JP-1' --apply
 sudo causeway nodes import nodes.json
 ```
 
-节点名称是库内唯一键；再次导入同名节点会更新原条目。旧配置只有 `node` 时，加载/保存会自动补入 `nodes`。
+节点名称是库内唯一键；再次导入同名节点会更新原条目，在界面中改名会另存为新节点。旧配置只有 `node` 时，加载/保存会自动补入 `nodes`。
 
 ## 上游出口
 
@@ -68,7 +68,9 @@ sudo causeway nodes import nodes.json
 ```
 
 - `type`：`http` 或 `socks5`
-- `mode`：`auto` / `always` / `direct`
+- `mode`：`auto` / `always` / `direct`。网络模式的出口策略为“公司代理”时节点经上游出站；`auto` 与 `always` 当前行为相同，`direct` 表示不使用上游。
+- `interval_seconds`：causewayd 重新探测网络的间隔，最少 30 秒；`timeout_seconds` 为探测超时（0–300）。
+- `password` 在状态接口与界面中显示为 `***`；保存时 `***` 表示保留原密码，空字符串表示清除。
 - 公司模式下，上游同时用于 Trojan detour 和桥接探活。
 
 ## 分流
@@ -134,8 +136,9 @@ sudo causeway nodes import nodes.json
 实现要点：
 
 - DNS server 的 `detour=direct` 会自动省略，避免 sing-box 1.14 启动失败。
-- 显式 `dns_address` 时自动生成 `hijack-dns` 路由，优先于私有地址直连。
-- 启用/应用时备份 `/etc/resolv.conf`；可用“恢复系统 DNS”还原。
+- 显式 `dns_address` 时自动生成 `hijack-dns` 路由，优先于私有地址直连；`dns_address` 必须是 IP 地址，`tun_address` 必须是 CIDR。
+- 启用/应用时备份系统 DNS（Linux 为 `/etc/resolv.conf` 或 systemd-resolved 链路设置）；“恢复系统 DNS”还原后删除备份。
+- `ipv6`、`cache`、`fail_closed`、`block_dot`、`block_known_doh`、`portal_bypass` 会保存，但当前版本的运行配置尚未使用；DNS 泄漏测试把相应检查标为“未验证”。`fakeip`、`strict_route`、`strategy` 已生效。
 
 ## 数据源
 
@@ -156,7 +159,8 @@ sudo causeway nodes import nodes.json
 - 文本类别多 URL 会合并去重；输出 `<category>.json`。
 - GeoIP/GeoSite 多 URL 是镜像，首个有效源生效。
 - 合并结果未变化时不重写规则文件；来源状态为 `unchanged`。
-- 失败的源保留旧规则，不会用空数据覆盖。
+- 同类来源有失败时保留上一版规则集（成功的来源状态为 `held`）；没有旧规则集时才发布不完整的结果（状态 `partial`）。不会用空数据覆盖。
+- `auto`、`update_time`、`update_days` 目前只保存设置，尚无定时任务；请在界面点击“更新全部”或运行 `sudo causeway sources`。
 
 ## 环境变量
 

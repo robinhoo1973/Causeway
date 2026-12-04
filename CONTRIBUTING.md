@@ -9,7 +9,7 @@ GOTOOLCHAIN=local go build ./...
 GOTOOLCHAIN=local go test ./...
 ```
 
-GUI/TUI 可以在普通用户下启动；系统级写操作通过 helper 完成。
+GUI/Web 可以在普通用户下启动；系统级写操作通过 helper 完成。
 
 ## 代码约定
 

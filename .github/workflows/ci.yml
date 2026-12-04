@@ -19,8 +19,8 @@ jobs:
           cache: true
       - name: Cross-build non-GUI packages
         run: |
-          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./internal/app ./internal/tui ./internal/webui ./internal/platform ./internal/config ./internal/core ./internal/version
-          GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./internal/app ./internal/tui ./internal/webui ./internal/platform ./internal/config ./internal/core ./internal/version
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./internal/app ./internal/webui ./internal/platform ./internal/config ./internal/core ./internal/version
+          GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./internal/app ./internal/webui ./internal/platform ./internal/config ./internal/core ./internal/version
 
   build:
     runs-on: ubuntu-24.04
@@ -41,7 +41,7 @@ jobs:
       - name: Vet
         run: GOTOOLCHAIN=local go vet ./...
       - name: Test
-        run: GOTOOLCHAIN=local go test ./...
+        run: GOTOOLCHAIN=local go test -race -tags with_utls,with_quic,with_gvisor ./...
       - name: Build
         run: scripts/build-binary.sh dist/causeway
       - name: Upload binary

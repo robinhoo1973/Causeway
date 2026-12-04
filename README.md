@@ -4,7 +4,7 @@
 
 Causeway 是一个面向桌面和小型网络环境的网络通路控制台：把节点、分流、DNS、规则源和不同网络场景统一到一个界面里，减少手工维护多套代理配置的成本。
 
-它提供桌面 GUI、终端 TUI 和浏览器控制台三种入口；sing-box 数据面以 Go 库形式内置，部署时只有一个 `causeway` 二进制。
+它提供桌面 GUI、浏览器控制台和命令行三种入口；sing-box 数据面以 Go 库形式内置，部署时只有一个 `causeway` 二进制。
 
 ![Causeway 总览](docs/images/gui-overview.png)
 
@@ -30,8 +30,8 @@ Causeway 是一个面向桌面和小型网络环境的网络通路控制台：�
 ### 三种使用入口
 
 - **桌面 GUI**：完整配置界面，主屏居中，支持拖动、最大化和边缘缩放；关闭时隐藏到系统托盘；托盘菜单提供显示、关于、帮助和退出。
-- **TUI**：适合 SSH 或轻量终端环境，7 个功能屏，窄终端和宽终端都能用。
-- **Web 控制台**：浏览器打开本机地址即可查看和操作，适合远程维护。
+- **Web 控制台**：`causeway web` 只监听本机回环地址，启动时打印带一次性访问令牌的链接；总览状态、节点库和常用操作已接入本机后端，其余卡片为样例数据。
+- **命令行**：`causeway status / test / apply / import / use / lan / dns` 等子命令，适合 SSH、无图形环境和脚本。
 
 ![规则数据源](docs/images/gui-rules-sources.png)
 
@@ -84,7 +84,7 @@ Causeway 会记录网络指纹。再次回到同一网络时，自动套用对�
 Debian / arm64 安装包：
 
 ```bash
-sudo dpkg -i causeway_0.4.5_arm64.deb
+sudo dpkg -i causeway_0.4.6_arm64.deb
 ```
 
 首次配置：
@@ -101,7 +101,6 @@ sudo systemctl enable --now causeway.service causewayd.service
 sudo causeway nodes
 sudo causeway use '节点名称' --apply
 causeway gui
-causeway tui
 causeway web 127.0.0.1:8787
 ```
 
@@ -116,26 +115,24 @@ causeway web 127.0.0.1:8787
 - 在 **总览** 查看服务状态和各站点连通性。
 - 遇到问题时打开 **诊断日志** 查看真实服务日志。
 
-TUI 使用 `1-7` 切换页面，`r` 刷新，`t` 测试，`a` 应用，`m` 切换分流模式，`q` 退出。
-
-![TUI 诊断](docs/images/tui-diagnostics.png)
+没有图形会话（例如 SSH）时，直接使用命令行；需要界面时在目标机先 `sudo -v` 缓存凭据，再运行 `causeway web --no-browser`，然后在本机执行 `ssh -L 8787:127.0.0.1:8787 <目标机>` 并打开终端打印的链接（本地端口需与远端一致，否则 Host 校验会拒绝请求）。
 
 ![Web 控制台](docs/images/web-dashboard.png)
 
 ## 权限与安全
 
-- GUI、TUI、Web 可以用普通用户启动，不需要整窗 admin/root。
+- GUI、Web 可以用普通用户启动，不需要整窗 admin/root。
 - 需要系统级操作时，Causeway 会单独请求授权；密码只交给系统提权工具，不写入配置或日志。
 - 节点密码、UUID 等敏感信息不会在界面中明文展示。
-- 配置和状态保存在本机，默认不对局域网开放 Web 控制台。
+- 配置和状态保存在本机；Web 控制台默认只监听 `127.0.0.1`，并要求启动时生成的访问令牌，监听非回环地址必须显式加 `--insecure-listen`。
 
 ## 当前支持情况
 
 | 平台 | 当前状态 |
 |---|---|
-| Linux | GUI / TUI / Web 和单二进制内嵌数据面可用，已完成端到端验证 |
-| Windows | GUI / TUI / Web 和单二进制内嵌数据面适配，需要管理员/UAC；尚未提供签名安装包 |
-| macOS | GUI / TUI / Web 和单二进制内嵌数据面适配，需要 sudo 授权；尚未提供签名应用包 |
+| Linux | GUI / Web / CLI 和单二进制内嵌数据面可用，已完成端到端验证 |
+| Windows | GUI / Web / CLI 和单二进制内嵌数据面适配，需要管理员/UAC；尚未提供签名安装包 |
+| macOS | GUI / Web / CLI 和单二进制内嵌数据面适配，需要 sudo 授权；尚未提供签名应用包 |
 
 Windows/macOS 使用内嵌 sing-box TUN，首次启动需要管理员权限；发布物均为单个可执行文件。平台细节、构建方式和真机验收步骤见 [平台支持](docs/PLATFORMS.md)。
 

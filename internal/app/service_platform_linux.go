@@ -4,6 +4,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"os/exec"
 	"strconv"
 	"time"
@@ -25,13 +26,19 @@ func (s *Service) dataPlaneState() platform.ServiceState {
 func (s *Service) restartDataPlane() error {
 	state := platform.SystemctlShow("causeway.service")
 	if state.Load != "loaded" {
-		return nil
+		return fmt.Errorf("causeway.service 未安装或无法查询（LoadState=%q），运行配置已写入但未生效；请先安装 deb 包或运行 sudo scripts/install.sh 安装 systemd 单元", state.Load)
 	}
 	return platform.Systemctl("restart", "causeway.service")
 }
 
 func (s *Service) stopDataPlane() error {
 	return platform.Systemctl("stop", "causeway.service")
+}
+
+// stopServices stops the data plane only; causewayd keeps watching so that it
+// can bring the network back when the user applies again.
+func (s *Service) stopServices() error {
+	return s.stopDataPlane()
 }
 
 func (s *Service) restartDaemon() error {

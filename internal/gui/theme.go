@@ -21,12 +21,14 @@ var (
 	colorLineSoft   = color.NRGBA{R: 0x1d, G: 0x27, B: 0x31, A: 0xff}
 	colorText       = color.NRGBA{R: 0xe9, G: 0xee, B: 0xf5, A: 0xff}
 	colorMuted      = color.NRGBA{R: 0x8f, G: 0x9c, B: 0xaa, A: 0xff}
-	colorFaint      = color.NRGBA{R: 0x66, G: 0x73, B: 0x81, A: 0xff}
-	colorAccent     = color.NRGBA{R: 0x58, G: 0xd3, B: 0xa5, A: 0xff}
-	colorAccentDim  = color.NRGBA{R: 0x1b, G: 0x2b, B: 0x25, A: 0xff}
-	colorBlue       = color.NRGBA{R: 0x6c, G: 0xb6, B: 0xff, A: 0xff}
-	colorAmber      = color.NRGBA{R: 0xe8, G: 0xb4, B: 0x5a, A: 0xff}
-	colorRed        = color.NRGBA{R: 0xf0, G: 0x71, B: 0x78, A: 0xff}
+	// colorFaint renders low-importance labels and placeholders; #7d8a98 keeps
+	// them at >= 4.5:1 (WCAG AA) on the panel and status bar backgrounds.
+	colorFaint     = color.NRGBA{R: 0x7d, G: 0x8a, B: 0x98, A: 0xff}
+	colorAccent    = color.NRGBA{R: 0x58, G: 0xd3, B: 0xa5, A: 0xff}
+	colorAccentDim = color.NRGBA{R: 0x1b, G: 0x2b, B: 0x25, A: 0xff}
+	colorBlue      = color.NRGBA{R: 0x6c, G: 0xb6, B: 0xff, A: 0xff}
+	colorAmber     = color.NRGBA{R: 0xe8, G: 0xb4, B: 0x5a, A: 0xff}
+	colorRed       = color.NRGBA{R: 0xf0, G: 0x71, B: 0x78, A: 0xff}
 )
 
 type causewayTheme struct{}

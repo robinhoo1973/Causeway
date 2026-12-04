@@ -13,15 +13,22 @@ import (
 )
 
 func (ui *App) pageBridge() fyne.CanvasObject {
-	bridge := ui.status.Bridge
+	bridge := cloneBridge(ui.status.Bridge)
 	upstream := ui.status.Upstream
-	selected := ui.status.NetworkMode
+	selected := ui.bridgeMode
+	if !selected.Valid() {
+		selected = ui.status.NetworkMode
+	}
 	policyBox := container.NewVBox()
 	modeButtons := map[core.NetworkMode]*widget.Button{}
 
 	var renderPolicy func()
 	renderPolicy = func() {
-		policy := bridge.Policies[selected]
+		mode := selected
+		policy := bridge.Policies[mode]
+		if policy.Mode == "" {
+			policy = core.DefaultBridgeConfig().Policies[mode]
+		}
 		exit := widget.NewSelect(exitLabels(), nil)
 		exit.SetSelected(exitLabel(policy.Exit))
 		dns := widget.NewSelect(dnsLabels(), nil)
@@ -37,27 +44,36 @@ func (ui *App) pageBridge() fyne.CanvasObject {
 		portalDomains.SetText(strings.Join(policy.PortalDomains, ", "))
 		fallback := widget.NewSelect(exitLabels(), nil)
 		fallback.SetSelected(exitLabel(policy.Fallback))
-		save := button("保存模式策略", widget.HighImportance, func() {
-			policy.Exit = parseExit(exit.Selected)
-			policy.DNS = parseDNS(dns.Selected)
-			policy.Unmatched = parseExit(unmatched.Selected)
-			policy.Portal = portal.Checked
-			policy.PauseDNSBeforeAuth = pause.Checked
-			policy.BlockCompanyFallback = noCompany.Checked
-			policy.AutoTrust = autoTrust.Checked
-			policy.AllowOverride = allowOverride.Checked
-			policy.PortalDomains = splitComma(portalDomains.Text)
-			policy.Fallback = parseExit(fallback.Selected)
-			bridge.Policies[selected] = policy
-			if err := ui.svc.SaveBridge(bridge); err != nil {
-				ui.err("保存模式策略失败", err)
-				return
-			}
-			ui.info("已保存", selected.Label()+"策略已写入配置。")
-			ui.refresh()
-		})
+		save := button("保存模式策略", widget.HighImportance, nil)
+		save.OnTapped = func() {
+			next := cloneBridge(ui.status.Bridge)
+			edited := policy
+			edited.Mode = mode
+			edited.Exit = parseExit(exit.Selected)
+			edited.DNS = parseDNS(dns.Selected)
+			edited.Unmatched = parseExit(unmatched.Selected)
+			edited.Portal = portal.Checked
+			edited.PauseDNSBeforeAuth = pause.Checked
+			edited.BlockCompanyFallback = noCompany.Checked
+			edited.AutoTrust = autoTrust.Checked
+			edited.AllowOverride = allowOverride.Checked
+			edited.PortalDomains = splitComma(portalDomains.Text)
+			edited.Fallback = parseExit(fallback.Selected)
+			next.Policies[mode] = edited
+			ui.background(save, func() func() {
+				err := ui.svc.SaveBridge(next)
+				return func() {
+					if err != nil {
+						ui.err("保存模式策略失败", err)
+						return
+					}
+					ui.info("已保存", mode.Label()+"策略已写入配置；点击「应用变更」后生效。")
+					ui.refresh()
+				}
+			})
+		}
 		content := container.NewVBox(
-			subheading(selected.Label()+"策略"),
+			subheading(mode.Label()+"策略"),
 			widget.NewForm(
 				widget.NewFormItem("出口策略", exit),
 				widget.NewFormItem("DNS 策略", dns),
@@ -73,8 +89,9 @@ func (ui *App) pageBridge() fyne.CanvasObject {
 	}
 	for _, mode := range core.NetworkModes {
 		mode := mode
-		btn := button(mode.Label(), widget.MediumImportance, func() {
+		btn := button(mode.Label(), widget.LowImportance, func() {
 			selected = mode
+			ui.bridgeMode = mode
 			for key, item := range modeButtons {
 				if key == mode {
 					item.Importance = widget.HighImportance
@@ -87,17 +104,23 @@ func (ui *App) pageBridge() fyne.CanvasObject {
 		})
 		modeButtons[mode] = btn
 	}
+	if modeButtons[selected] == nil {
+		selected = core.NetworkModes[0]
+	}
+	modeButtons[selected].Importance = widget.HighImportance
 	renderPolicy()
 	modeCards := container.NewGridWithColumns(4)
 	for _, mode := range core.NetworkModes {
-		policy := bridge.Policies[mode]
+		title := mode.Label()
+		if mode == ui.status.NetworkMode {
+			title += " · 当前"
+		}
 		modeCards.Add(panel("", container.NewVBox(
-			subheading(mode.Label()),
-			wrappedBody(modeDescription(mode, policy)),
+			subheading(title),
+			wrappedBody(modeDescription(mode, bridge.Policies[mode])),
 			modeButtons[mode],
 		)))
 	}
-	modeButtons[selected].Importance = widget.HighImportance
 
 	host := entry(upstream.Host)
 	port := entry(strconv.Itoa(upstream.Port))
@@ -106,6 +129,48 @@ func (ui *App) pageBridge() fyne.CanvasObject {
 	upMode.SetSelected(firstNonEmpty(upstream.Mode, "auto"))
 	upType := widget.NewSelect([]string{"http", "socks5"}, nil)
 	upType.SetSelected(firstNonEmpty(upstream.Type, "http"))
+	probeBtn := button("测试代理", widget.MediumImportance, nil)
+	probeBtn.OnTapped = func() {
+		ui.background(probeBtn, func() func() {
+			result, err := ui.svc.ProbeUpstream()
+			return func() {
+				if err != nil {
+					ui.err("代理测试失败", err)
+					return
+				}
+				verdict := "可达"
+				if !result.OK {
+					verdict = "不可达"
+				}
+				ui.info("代理测试", fmt.Sprintf("%s · %d ms\n%s\n\n测试使用已保存的上游设置。", verdict, result.LatencyMS, result.Detail))
+			}
+		})
+	}
+	saveUpstream := button("保存出口", widget.HighImportance, nil)
+	saveUpstream.OnTapped = func() {
+		next := ui.status.Upstream
+		portValue, err := strconv.Atoi(strings.TrimSpace(port.Text))
+		if upMode.Selected != "direct" && (err != nil || portValue < 1 || portValue > 65535) {
+			ui.err("保存出口失败", fmt.Errorf("代理端口必须是 1-65535 之间的数字"))
+			return
+		}
+		next.Mode = upMode.Selected
+		next.Type = upType.Selected
+		next.Host = strings.TrimSpace(host.Text)
+		next.Port = portValue
+		next.ProbeURL = strings.TrimSpace(probe.Text)
+		ui.background(saveUpstream, func() func() {
+			err := ui.svc.SaveUpstream(next)
+			return func() {
+				if err != nil {
+					ui.err("保存出口失败", err)
+					return
+				}
+				ui.info("已保存", "上游出口已写入配置；点击「应用变更」后生效。")
+				ui.refresh()
+			}
+		})
+	}
 	upstreamPanel := panel("公司代理 / 上游出口", container.NewVBox(
 		widget.NewForm(
 			widget.NewFormItem("出口模式", upMode),
@@ -114,31 +179,8 @@ func (ui *App) pageBridge() fyne.CanvasObject {
 			widget.NewFormItem("协议", upType),
 			widget.NewFormItem("探测 URL", probe),
 		),
-		container.NewHBox(
-			button("测试代理", widget.MediumImportance, func() {
-				result, err := ui.svc.ProbeUpstream()
-				if err != nil {
-					ui.err("代理测试失败", err)
-					return
-				}
-				ui.info("代理测试", fmt.Sprintf("ok=%v · %d ms\n%s", result.OK, result.LatencyMS, result.Detail))
-			}),
-			button("保存出口", widget.HighImportance, func() {
-				portValue, _ := strconv.Atoi(strings.TrimSpace(port.Text))
-				upstream.Mode = upMode.Selected
-				upstream.Type = upType.Selected
-				upstream.Host = strings.TrimSpace(host.Text)
-				upstream.Port = portValue
-				upstream.ProbeURL = strings.TrimSpace(probe.Text)
-				if err := ui.svc.SaveUpstream(upstream); err != nil {
-					ui.err("保存出口失败", err)
-					return
-				}
-				ui.info("已保存", "上游出口已写入配置；需重新应用。")
-				ui.refresh()
-			}),
-		),
-		muted("此地址同时用于 Trojan detour 与桥接探活；本地端口 2080/2081/2084 不在这里设置。"),
+		container.NewHBox(probeBtn, saveUpstream),
+		wrappedMuted("当网络模式的出口策略为「公司代理」时，节点经此上游出站；auto 与 always 当前行为相同，direct 表示不使用上游。本地端口 2080 不在这里设置。"),
 	))
 
 	trustedRows := [][]string{}
@@ -150,43 +192,75 @@ func (ui *App) pageBridge() fyne.CanvasObject {
 	if len(trustedRows) == 0 {
 		trustedRows = [][]string{{"提示", "尚无已信任网络"}}
 	}
+	trustButton := func(mode core.NetworkMode) *widget.Button {
+		btn := button("信任当前为"+mode.Label(), widget.MediumImportance, nil)
+		btn.OnTapped = func() {
+			ui.confirm("信任当前网络", "把当前网络指纹记为「"+mode.Label()+"」。之后回到此网络时会自动应用"+mode.Label()+"策略（出口："+exitLabel(activeBridgePolicy(bridge, mode).Exit)+"）。确定继续？", "信任", func() {
+				ui.background(btn, func() func() {
+					err := ui.svc.TrustNetwork(mode)
+					return func() {
+						ui.refresh()
+						if err != nil {
+							ui.err("信任失败", err)
+						}
+					}
+				})
+			})
+		}
+		return btn
+	}
 	trustedPanel := panel("已信任网络", container.NewVBox(
 		dataTable([]string{"模式", "指纹"}, trustedRows),
-		container.NewHBox(
-			button("信任当前为家庭", widget.MediumImportance, func() {
-				if err := ui.svc.TrustNetwork(core.NetworkHome); err != nil {
-					ui.err("信任失败", err)
-				}
-				ui.refresh()
-			}),
-			button("信任当前为酒店", widget.MediumImportance, func() {
-				if err := ui.svc.TrustNetwork(core.NetworkHotel); err != nil {
-					ui.err("信任失败", err)
-				}
-				ui.refresh()
-			}),
-		),
+		container.NewHBox(trustButton(core.NetworkHome), trustButton(core.NetworkHotel)),
 	))
+	reconcile := button("重新探测", widget.MediumImportance, nil)
+	reconcile.OnTapped = func() {
+		ui.background(reconcile, func() func() {
+			state, err := ui.svc.ReconcileNetwork()
+			return func() {
+				ui.invalidatePathResults()
+				ui.refresh()
+				if err != nil {
+					ui.err("探测失败", err)
+					return
+				}
+				ui.info("网络探测", state.Mode.Label()+"\n"+state.Detail)
+			}
+		})
+	}
 	return container.NewVBox(
 		panel("网络模式", container.NewVBox(
 			modeCards,
-			container.NewHBox(
-				button("重新探测", widget.MediumImportance, func() {
-					state, err := ui.svc.ReconcileNetwork()
-					if err != nil {
-						ui.err("探测失败", err)
-						return
-					}
-					ui.info("网络探测", state.Mode.Label()+"\n"+state.Detail)
-					ui.refresh()
-				}),
-				muted("点击模式按钮编辑该模式策略；当前网络由指纹分类决定。"),
-			),
+			container.NewHBox(reconcile, muted("点击模式按钮编辑该模式策略；当前网络由指纹分类决定。")),
 		)),
 		policyBox,
 		upstreamPanel,
 		trustedPanel,
 	)
+}
+
+func activeBridgePolicy(bridge core.BridgeConfig, mode core.NetworkMode) core.BridgePolicy {
+	policy := bridge.Policies[mode]
+	if policy.Mode == "" {
+		policy = core.DefaultBridgeConfig().Policies[mode]
+	}
+	return policy
+}
+
+// cloneBridge copies the maps so edits never write into ui.status (and never
+// into a nil map after a JSON round trip).
+func cloneBridge(bridge core.BridgeConfig) core.BridgeConfig {
+	policies := make(map[core.NetworkMode]core.BridgePolicy, len(bridge.Policies))
+	for mode, policy := range bridge.Policies {
+		policy.PortalDomains = append([]string(nil), policy.PortalDomains...)
+		policies[mode] = policy
+	}
+	trusted := make(map[core.NetworkMode][]string, len(bridge.Trusted))
+	for mode, values := range bridge.Trusted {
+		trusted[mode] = append([]string(nil), values...)
+	}
+	bridge.Policies, bridge.Trusted = policies, trusted
+	return bridge
 }
 
 func modeDescription(mode core.NetworkMode, policy core.BridgePolicy) string {

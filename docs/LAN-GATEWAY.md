@@ -175,7 +175,6 @@ ExecStart=/usr/bin/causeway dataplane
 ## 7. 界面
 
 - GUI 新增“LAN 网关”页：状态、系统接口下拉、CIDR、NAT、失败模式、DNS endpoint、启用/保存。
-- TUI 新增 LAN 页（键 `8` 进入，`e` 启用、`d` 关闭）；总页数从 7 变为 8。
 - Web 暴露 `/api/lan/save`；状态在 `/api/status` 的 `lan_gateway` 字段。
 - Windows/macOS GUI 也能看到页面和状态，但启用会收到“仅支持 Linux”的错误。
 

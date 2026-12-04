@@ -34,7 +34,7 @@ func (ui *App) pageDiagnostics() fyne.CanvasObject {
 		muted("journalctl -u causeway.service -n 80 --no-pager"),
 		logScroll,
 	))
-	go func() {
+	spawn(func() {
 		text, err := ui.svc.Logs(80)
 		if err != nil {
 			text = "无法读取日志：" + err.Error()
@@ -46,16 +46,26 @@ func (ui *App) pageDiagnostics() fyne.CanvasObject {
 			logText.SetText(text)
 			logScroll.ScrollToBottom()
 		})
-	}()
+	})
+	restart := button("重启服务", widget.MediumImportance, nil)
+	restart.OnTapped = func() {
+		ui.confirm("重启 causeway.service", "重启期间本机经节点的连接会中断几秒，DNS 接管会先恢复再重新接管。确定重启？", "重启", func() {
+			ui.background(restart, func() func() {
+				err := ui.svc.RestartService("causeway.service")
+				return func() {
+					ui.invalidatePathResults()
+					ui.refresh()
+					if err != nil {
+						ui.err("重启失败", err)
+						return
+					}
+					ui.info("已重启", "causeway.service 已重启。")
+				}
+			})
+		})
+	}
 	actions := container.NewHBox(
-		button("重启服务", widget.MediumImportance, func() {
-			if err := ui.svc.RestartService("causeway.service"); err != nil {
-				ui.err("重启失败", err)
-				return
-			}
-			ui.info("已重启", "causeway.service 已重启。")
-			ui.refresh()
-		}),
+		restart,
 		button("导出诊断", widget.MediumImportance, func() {
 			ui.showOutput("诊断摘要", "config: "+status.ConfigPath+"\nruntime: "+status.RuntimePath+"\nengine: "+status.Engine+"\nsources: "+strconv.Itoa(status.Sources.Ready())+"/"+strconv.Itoa(status.Sources.Total()))
 		}),
