@@ -124,6 +124,11 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
           BUILD_ID: ${{ needs.version.outputs.build_id }}
         run: scripts/build-macos.sh dist/causeway
+      - name: Free disk space
+        run: |
+          go clean -cache || true
+          rm -rf "$HOME/Library/Caches/go-build" "$HOME/go/pkg/mod/cache/download" || true
+          df -h
       - name: Build app, dmg, pkg and tar.gz
         env:
           VERSION: ${{ needs.version.outputs.version }}
@@ -177,6 +182,7 @@ jobs:
           & $iscc "/DAppVersion=$env:VERSION" "/DBuildNumber=$env:BUILD" `
             "/DSourceDir=$pwd\$stage" "/DOutputDir=$pwd\dist" `
             "/DOutputBaseFilename=causeway_$($env:VERSION)-r$($env:BUILD)_windows_amd64_setup" `
+            "/DIconFile=$pwd\packaging\icons\causeway.ico" `
             packaging\windows\causeway.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4

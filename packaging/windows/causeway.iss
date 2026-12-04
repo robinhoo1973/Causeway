@@ -13,6 +13,9 @@
 #ifndef OutputBaseFilename
   #define OutputBaseFilename "causeway-setup"
 #endif
+#ifndef IconFile
+  #define IconFile "packaging\icons\causeway.ico"
+#endif
 
 [Setup]
 AppId={{C4A5E8D2-2D4A-4F4F-9E44-3C7D2B93A771}
@@ -29,7 +32,7 @@ PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir={#OutputDir}
 OutputBaseFilename={#OutputBaseFilename}
-SetupIconFile=packaging\icons\causeway.ico
+SetupIconFile={#IconFile}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern

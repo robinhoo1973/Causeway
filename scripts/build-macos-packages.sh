@@ -56,7 +56,7 @@ Path(out, "build-info.json").write_text(json.dumps({
     "tag": tag, "platform": "macos", "arch": arch,
 }, ensure_ascii=False) + "\n")
 PY
-cp README.md LICENSE NOTICE.md build-info.json "$OUT/" 2>/dev/null || true
+cp README.md LICENSE NOTICE.md "$OUT/" 2>/dev/null || true
 # app zip / dmg
 ditto -c -k --keepParent "$APP" "$OUT/causeway_${VERSION}-r${BUILD}_macos_${ARCH}.app.zip"
 hdiutil create -volname Causeway -srcfolder "$APP" -ov -format UDZO "$OUT/causeway_${VERSION}-r${BUILD}_macos_${ARCH}.dmg" >/dev/null
