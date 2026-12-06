@@ -2,8 +2,10 @@ package gui
 
 import (
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -11,8 +13,8 @@ import (
 	fyneapp "fyne.io/fyne/v2/app"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
-	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/driver/desktop"
+	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
@@ -46,6 +48,14 @@ type App struct {
 
 	refreshing     bool
 	refreshPending bool
+	statusGen      uint64
+	modal          *modalActions
+	dirty          map[string]struct{}
+	guide          *guideLayer
+	guideArmed     bool
+	root           fyne.CanvasObject
+	holdPage       bool
+	localSplitMode *core.SplitMode
 	tabIndex       map[string]int
 	sites          siteProbeState
 	leak           *svcapp.LeakResult
@@ -63,6 +73,16 @@ var pageMeta = map[string]struct{ title, desc string }{
 	"bridge":      {"自动识别网络，按模式应用策略", "公司 / 家庭 / 酒店 / 未知四种模式各自配置出口、DNS、门户与回退。"},
 	"lan":         {"让 LAN 设备共享 Causeway 通路", "LAN 网关用策略路由把 br-lan 客户端送进 TUN；默认关闭、fail-open。"},
 	"diagnostics": {"服务状态与运行记录", "查看系统服务状态与运行日志；重启服务会短暂中断网络。"},
+}
+
+var pageEyebrow = map[string]string{
+	"overview":    "总览 / 运行状态",
+	"node":        "节点 / 连接配置",
+	"rules":       "分流 / 规则与数据源",
+	"dns":         "DNS / 接管与防泄漏",
+	"bridge":      "桥接 / 网络策略",
+	"lan":         "LAN / 网关共享",
+	"diagnostics": "诊断 / 服务与日志",
 }
 
 func Run() error {
@@ -94,9 +114,28 @@ func Run() error {
 		// client-side titlebar is not duplicated inside the content.
 		ui.titleHost.Hide()
 	}
-	win.Resize(fyne.NewSize(1440, 900))
+	// 1120x680 leaves room for native window decorations on a 1366x768
+	// laptop, including 125% scaling; pageWidthBound stops it shrinking below
+	// the layout floor.
+	win.Resize(fyne.NewSize(1120, 680))
 	win.CenterOnScreen()
 	win.Canvas().SetOnTypedKey(func(ev *fyne.KeyEvent) {
+		if ui.modal != nil {
+			switch ev.Name {
+			case fyne.KeyEscape:
+				ui.modal.dismiss()
+			case fyne.KeyReturn, fyne.KeyEnter:
+				if ui.modal.enter != nil {
+					ui.modal.enter()
+				} else {
+					ui.modal.dismiss()
+				}
+			}
+			return
+		}
+		if win.Canvas().Overlays().Top() != nil {
+			return
+		}
 		switch ev.Name {
 		case fyne.Key1:
 			ui.showPage("overview")
@@ -114,7 +153,15 @@ func Run() error {
 			ui.showPage("diagnostics")
 		}
 	})
-	a.Lifecycle().SetOnStarted(func() { ui.tryCustomTitlebar() })
+	a.Lifecycle().SetOnStarted(func() {
+		ui.tryCustomTitlebar()
+		ui.armGuide()
+	})
+	a.Lifecycle().SetOnStopped(func() {
+		if ui.guide != nil {
+			ui.guide.Stop()
+		}
+	})
 	ui.setupTray()
 	win.ShowAndRun()
 	return nil
@@ -134,40 +181,60 @@ func (ui *App) setupTray() {
 	help := fyne.NewMenuItem("帮助", func() {
 		fyne.Do(func() { ui.showHelp() })
 	})
+	tour := fyne.NewMenuItem("使用引导", func() {
+		fyne.Do(func() { ui.startGuide(true) })
+	})
 	quit := fyne.NewMenuItem("退出 Causeway", func() {
-		fyne.Do(func() { ui.fyneApp.Quit() })
+		fyne.Do(func() { ui.quit() })
 	})
 	quit.IsQuit = true
-	desk.SetSystemTrayMenu(fyne.NewMenu("Causeway", show, about, help, fyne.NewMenuItemSeparator(), quit))
+	desk.SetSystemTrayMenu(fyne.NewMenu("Causeway", show, about, help, tour, fyne.NewMenuItemSeparator(), quit))
 	desk.SetSystemTrayIcon(causewayIcon)
 	desk.SetSystemTrayWindow(ui.win)
 	ui.win.SetCloseIntercept(func() { ui.hideToTray() })
 }
 
 func (ui *App) hideToTray() {
+	if ui.guide != nil {
+		ui.guide.Pause()
+	}
 	ui.win.Hide()
 }
 
 func (ui *App) showAbout() {
 	ui.restoreWindow()
-	dialog.ShowInformation("关于 Causeway",
+	ui.notice("关于 Causeway",
 		fmt.Sprintf("Causeway %s\n构建 %s\n\n嵌入式 sing-box %s\nGPL-3.0\n\nhttps://github.com/robinhoo1973/Causeway",
 			firstNonEmpty(ui.status.Version, "unknown"),
 			firstNonEmpty(ui.status.Build, "unknown"),
-			firstNonEmpty(ui.status.EngineVersion, "sing-box")),
-		ui.win)
+			firstNonEmpty(ui.status.EngineVersion, "sing-box")))
 }
 
 func (ui *App) showHelp() {
 	ui.restoreWindow()
-	dialog.ShowInformation("Causeway 帮助",
-		"关闭窗口会隐藏到系统托盘；\n从托盘菜单“显示主界面”恢复，\n“退出 Causeway”才真正退出。\n\n常用入口：\n1 总览  2 节点  3 分流  4 DNS  5 桥接  6 LAN  7 诊断\n\n文档：项目 README 与 docs/ 目录。\nhttps://github.com/robinhoo1973/Causeway",
-		ui.win)
+	ui.notice("Causeway 帮助",
+		"关闭窗口会隐藏到系统托盘；\n从托盘菜单“显示主界面”恢复，\n“退出 Causeway”才真正退出。\n\n常用入口：\n1 总览  2 节点  3 分流  4 DNS  5 桥接  6 LAN  7 诊断\n可从托盘菜单“使用引导”重播功能引导。\n\n文档：项目 README 与 docs/ 目录。\nhttps://github.com/robinhoo1973/Causeway")
+}
+
+func (ui *App) quit() {
+	if ui.anyDirty() {
+		// The confirmation is an in-window overlay: restore a window hidden
+		// to the tray or the prompt would be invisible.
+		ui.restoreWindow()
+		ui.confirmSafe("退出 Causeway？", "有未保存的修改，退出会丢弃。", "放弃并退出", func() {
+			ui.fyneApp.Quit()
+		})
+		return
+	}
+	ui.fyneApp.Quit()
 }
 
 func (ui *App) restoreWindow() {
 	ui.win.Show()
 	windowRestore()
+	if ui.guide != nil {
+		ui.guide.Resume()
+	}
 	if content := ui.win.Content(); content != nil {
 		content.Refresh()
 		ui.win.Canvas().Refresh(content)
@@ -179,7 +246,7 @@ func (ui *App) buildRoot() fyne.CanvasObject {
 	ui.customTitle = ui.buildCustomTitlebar()
 	ui.titleHost = container.NewStack(ui.buildTitlebar())
 	titlebar := ui.titleHost
-	sidebar := ui.buildSidebar()
+	sidebar := container.New(fixedWidthLayout{width: 280}, ui.buildSidebar())
 	statusbar := ui.buildStatusbar()
 	ui.scroll = container.NewVScroll(ui.buildPage())
 	header := ui.buildHeader()
@@ -187,64 +254,58 @@ func (ui *App) buildRoot() fyne.CanvasObject {
 	body := container.NewBorder(titlebar, statusbar, sidebar, nil, main)
 	ui.resizeOverlay = newResizeOverlay(ui)
 	ui.resizeOverlay.Hide()
-	return container.NewStack(body, ui.resizeOverlay)
+	ui.guide = newGuideLayer(ui)
+	ui.root = container.NewStack(body, ui.resizeOverlay, ui.guide.root)
+	return ui.root
 }
 
 func (ui *App) buildTitlebar() fyne.CanvasObject {
-	icon := logoImage(28)
+	icon := logoImage(24)
 	name := canvas.NewText("Causeway", colorText)
 	name.TextSize = 15
 	name.TextStyle = fyne.TextStyle{Bold: true}
-	name.FontSource = cjkFont
-	subtitle := muted("网络通路控制台")
-	headerBox := container.NewVBox(name, subtitle)
+	subtitle := canvas.NewText("网络通路控制台", colorMuted)
+	subtitle.TextSize = 11
+	left := container.NewHBox(icon, name, subtitle)
 	if versionText := ui.versionLabel(); versionText != "" {
-		headerBox.Add(muted(versionText))
+		version := canvas.NewText(versionText, colorMuted)
+		version.TextSize = 11
+		left.Add(version)
 	}
-	left := container.NewHBox(icon, headerBox)
 	adminLabel := "用户模式"
 	if platform.IsElevated() {
 		adminLabel = "管理员模式"
 	}
-	engine := firstNonEmpty(ui.status.Engine, "sing-box")
 	chips := container.NewHBox(
-		chip(engine, "direct"),
-		chip(ui.status.NetworkMode.Label(), "direct"),
-		chip(adminLabel, "direct"),
+		chip(engineLabel(ui.status.Engine), "proxy"),
+		chip(ui.status.NetworkMode.Label(), ""),
+		chip(adminLabel, ""),
 	)
-	fullscreen := widget.NewButton("□", func() {
+	fullscreen := widget.NewButtonWithIcon("", theme.WindowMaximizeIcon(), func() {
 		ui.win.SetFullScreen(!ui.win.FullScreen())
 	})
 	fullscreen.Importance = widget.LowImportance
-	closeBtn := widget.NewButton("✕", func() { ui.hideToTray() })
+	closeBtn := widget.NewButtonWithIcon("", theme.WindowCloseIcon(), func() { ui.hideToTray() })
 	closeBtn.Importance = widget.LowImportance
 	right := container.NewHBox(chips, fullscreen, closeBtn)
 	bar := container.NewBorder(nil, nil, left, right)
 	bg := canvas.NewRectangle(colorPanel2)
 	bg.StrokeColor = colorLineSoft
 	bg.StrokeWidth = 1
-	return container.NewStack(bg, container.NewPadded(bar))
+	inset := container.New(layout.NewCustomPaddedLayout(2, 2, 12, 12), bar)
+	return container.New(fixedHeightLayout{height: 40}, container.NewStack(bg, inset))
 }
 
 func (ui *App) buildSidebar() fyne.CanvasObject {
 	brand := canvas.NewText("Causeway", colorText)
 	brand.TextSize = 21
 	brand.TextStyle = fyne.TextStyle{Bold: true}
-	brand.FontSource = cjkFont
 	subtitle := canvas.NewText("网络通路控制台", colorMuted)
-	subtitle.TextSize = 11
-	subtitle.FontSource = cjkFont
-	section := canvas.NewText("本机设备", colorFaint)
-	section.TextSize = 11
-	section.TextStyle = fyne.TextStyle{Bold: true}
-	section.FontSource = cjkFont
-	host := canvas.NewText("localhost · "+ui.status.Platform, colorMuted)
-	host.TextSize = 12
-	host.FontSource = cjkFont
+	subtitle.TextSize = 12
 	brandBlock := container.NewHBox(logoImage(36), container.NewVBox(brand, subtitle))
 	header := container.NewBorder(nil, nil,
 		hSpace(18), hSpace(18),
-		container.NewVBox(brandBlock, vSpace(14), section, host),
+		container.NewVBox(brandBlock, vSpace(10)),
 	)
 
 	items := []struct {
@@ -273,11 +334,13 @@ func (ui *App) buildSidebar() fyne.CanvasObject {
 	daemon := panel("", ui.sideState)
 	footer := container.NewBorder(nil, vSpace(12), hSpace(18), hSpace(18), daemon)
 
+	navScroll := container.NewVScroll(nav)
+	navScroll.SetMinSize(fyne.NewSize(236, 240))
 	side := container.NewBorder(
 		container.NewVBox(vSpace(14), header, vSpace(14), widget.NewSeparator()),
 		footer,
 		nil, nil,
-		nav,
+		navScroll,
 	)
 	bg := canvas.NewRectangle(colorBackground)
 	bg.StrokeColor = colorLineSoft
@@ -298,7 +361,9 @@ func (ui *App) buildStatusbar() fyne.CanvasObject {
 	ui.statusText = muted(ui.statusbarText())
 	hide := widget.NewButton("隐藏到托盘", func() { ui.hideToTray() })
 	hide.Importance = widget.LowImportance
-	bar := container.NewBorder(nil, nil, ui.statusText, hide)
+	tour := widget.NewButton("使用引导", func() { ui.startGuide(true) })
+	tour.Importance = widget.LowImportance
+	bar := container.NewBorder(nil, nil, ui.statusText, container.NewHBox(tour, hide))
 	bg := canvas.NewRectangle(colorPanel2)
 	return container.NewStack(bg, container.NewPadded(bar))
 }
@@ -311,11 +376,34 @@ func (ui *App) statusbarText() string {
 	case ui.status.LastError != "":
 		state = "配置文件不可读 · 只读"
 	}
-	text := state + " · " + firstNonEmpty(ui.status.Platform, runtime.GOOS)
+	text := state
+	if ui.pageDirty(ui.current) {
+		text = "未保存修改 · " + text
+	}
+	if pending := ui.pendingSummary(); pending != "" {
+		text = pending + " · " + text
+	}
+	if ui.status.DeployWarning != "" {
+		text = "运行配置已回退 · " + text
+	}
+	text += " · " + firstNonEmpty(ui.status.Platform, runtime.GOOS)
 	if versionText := ui.versionLabel(); versionText != "" {
 		text += " · " + versionText
 	}
 	return text
+}
+
+// pendingSummary names the saved sections that are not in the running config,
+// so "saved" is never presented as "applied".
+func (ui *App) pendingSummary() string {
+	if len(ui.status.Pending) == 0 {
+		return ""
+	}
+	labels := make([]string, 0, len(ui.status.Pending))
+	for _, section := range ui.status.Pending {
+		labels = append(labels, svcapp.SectionLabel(section))
+	}
+	return "待应用：" + strings.Join(labels, "、")
 }
 
 func (ui *App) pageMetaFor(name string) (string, string) {
@@ -352,19 +440,18 @@ func dataPlaneRunning(status svcapp.ServiceStatus) bool {
 
 func (ui *App) buildHeader() fyne.CanvasObject {
 	title, desc := ui.pageMetaFor(ui.current)
-	ui.headerEyebrow = canvas.NewText(strings.ToUpper(ui.current), colorFaint)
-	ui.headerEyebrow.TextSize = 10
-	ui.headerEyebrow.FontSource = cjkFont
+	ui.headerEyebrow = canvas.NewText(firstNonEmpty(pageEyebrow[ui.current], ui.current), colorFaint)
+	ui.headerEyebrow.TextSize = 11
 	eyebrow := ui.headerEyebrow
 	ui.headerTitle = canvas.NewText(title, colorText)
 	ui.headerTitle.TextSize = 24
 	ui.headerTitle.TextStyle = fyne.TextStyle{Bold: true}
-	ui.headerTitle.FontSource = cjkFont
 	ui.headerDesc = widget.NewLabel(desc)
 	ui.headerDesc.Wrapping = fyne.TextWrapWord
 	ui.headerDesc.Importance = widget.LowImportance
 	titleBox := container.NewVBox(eyebrow, ui.headerTitle, ui.headerDesc)
-	return container.NewPadded(titleBox)
+	// Align the page title with card titles, which sit one panel padding in.
+	return container.NewPadded(container.NewBorder(nil, nil, hSpace(16), nil, titleBox))
 }
 
 func (ui *App) buildPage() fyne.CanvasObject {
@@ -425,6 +512,10 @@ func pageWidthBound(page fyne.CanvasObject) fyne.CanvasObject {
 	return container.New(&pageWidthBoundLayout{}, page)
 }
 
+// pageMinWidth is the layout floor that stops the window from shrinking until
+// tables and two-column forms overlap. 280px sidebar + 800px content.
+const pageMinWidth = 800
+
 func (pageWidthBoundLayout) MinSize(objects []fyne.CanvasObject) fyne.Size {
 	height := float32(0)
 	for _, object := range objects {
@@ -432,7 +523,7 @@ func (pageWidthBoundLayout) MinSize(objects []fyne.CanvasObject) fyne.Size {
 			height = min.Height
 		}
 	}
-	return fyne.NewSize(1, height)
+	return fyne.NewSize(pageMinWidth, height)
 }
 
 func (pageWidthBoundLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
@@ -441,7 +532,79 @@ func (pageWidthBoundLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) 
 	}
 }
 
+// fixedWidthLayout pins the sidebar to one width so a long config path cannot
+// squeeze the content area.
+type fixedWidthLayout struct {
+	width float32
+}
+
+func (l fixedWidthLayout) MinSize(objects []fyne.CanvasObject) fyne.Size {
+	height := float32(0)
+	for _, object := range objects {
+		if min := object.MinSize(); min.Height > height {
+			height = min.Height
+		}
+	}
+	return fyne.NewSize(l.width, height)
+}
+
+func (l fixedWidthLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
+	for _, object := range objects {
+		object.Resize(fyne.NewSize(l.width, size.Height))
+		object.Move(fyne.NewPos(0, 0))
+	}
+}
+
+func engineLabel(engine string) string {
+	engine = strings.TrimSpace(engine)
+	if engine == "" {
+		return "sing-box"
+	}
+	return filepath.Base(engine)
+}
+
 func (ui *App) showPage(name string) {
+	if name == ui.current {
+		if ui.pageDirty(name) {
+			return
+		}
+		ui.holdPage, ui.localSplitMode = false, nil
+		ui.rebuild()
+		ui.refresh()
+		return
+	}
+	if ui.pageDirty(ui.current) {
+		from := ui.current
+		ui.confirmSafe("放弃未保存的修改？", "当前页面有未保存的修改，离开将丢弃。", "放弃并离开", func() {
+			ui.clearPageDirty(from)
+			ui.navigate(name)
+		})
+		return
+	}
+	ui.navigate(name)
+}
+
+func (ui *App) navigate(name string) {
+	if ui.navigateTo(name) {
+		ui.refresh()
+	}
+}
+
+// navigateCached changes page from the cached status. Guide steps use it so
+// walking nine screens does not spawn nine backend Status reads.
+func (ui *App) navigateCached(name string) {
+	ui.navigateTo(name)
+}
+
+func (ui *App) navigateTo(name string) bool {
+	// A guide step must not discard edits made while its non-modal card is
+	// open. Stop the tour and leave the user on the edited page.
+	if ui.guide != nil && ui.guide.visible && ui.anyDirty() {
+		ui.guide.Stop()
+		return false
+	}
+	ui.holdPage = false
+	ui.localSplitMode = nil
 	ui.current = name
 	for key, btn := range ui.navButtons {
 		btn.SetSelected(key == name)
@@ -450,7 +613,7 @@ func (ui *App) showPage(name string) {
 		ui.scroll.Offset = fyne.Position{}
 	}
 	ui.rebuild()
-	ui.refresh()
+	return true
 }
 
 // rebuild renders the current page from ui.status, keeping the scroll
@@ -468,7 +631,7 @@ func (ui *App) rebuild() {
 	ui.scroll.ScrollToOffset(fyne.NewPos(0, offset.Y))
 	title, desc := ui.pageMetaFor(ui.current)
 	if ui.headerEyebrow != nil {
-		ui.headerEyebrow.Text = strings.ToUpper(ui.current)
+		ui.headerEyebrow.Text = firstNonEmpty(pageEyebrow[ui.current], ui.current)
 		ui.headerEyebrow.Refresh()
 	}
 	if ui.headerTitle != nil {
@@ -478,6 +641,12 @@ func (ui *App) rebuild() {
 	if ui.headerDesc != nil {
 		ui.headerDesc.SetText(desc)
 	}
+	ui.refreshChrome()
+}
+
+// refreshChrome updates the parts that are safe to change without rebuilding
+// the page, so status reads cannot discard input in the current form.
+func (ui *App) refreshChrome() {
 	if ui.statusText != nil {
 		ui.statusText.SetText(ui.statusbarText())
 	}
@@ -497,10 +666,11 @@ func (ui *App) renderSideState() {
 		dot, text = colorAmber, "配置文件只读"
 	case !dataPlaneRunning(ui.status):
 		dot, text = colorAmber, "causeway 数据面未运行"
+	case len(ui.status.Pending) > 0:
+		dot, text = colorAmber, "有变更待应用"
 	}
 	ui.sideState.Objects = []fyne.CanvasObject{
 		container.NewHBox(statusDot(dot), body(text)),
-		muted("配置 " + firstNonEmpty(ui.status.ConfigPath, "—")),
 	}
 	ui.sideState.Refresh()
 }
@@ -509,10 +679,38 @@ func (ui *App) renderSideState() {
 // when forced), so unsaved input survives refreshes that bring nothing new.
 func (ui *App) setStatus(status svcapp.ServiceStatus, force bool) {
 	status.Normalize()
+	// A mode click was saved locally but its status read may still be in
+	// flight with the old mode. Keep the local value until a status read
+	// reports the saved mode (or navigation/reload rebuilds the page).
+	if ui.localSplitMode != nil {
+		if status.Split.Mode == *ui.localSplitMode {
+			// The backend has caught up; trust its pending list again
+			// instead of synthesising a pending split section.
+			ui.localSplitMode = nil
+			ui.holdPage = false
+		} else {
+			status.Split.Mode = *ui.localSplitMode
+			if !slices.Contains(status.Pending, "split") {
+				status.Pending = append(status.Pending, "split")
+			}
+		}
+	}
+	if !force && (ui.holdPage || ui.pageDirty(ui.current)) {
+		ui.status = status
+		ui.refreshChrome()
+		return
+	}
 	changed := !reflect.DeepEqual(status, ui.status)
 	ui.status = status
 	if changed || force {
 		ui.rebuild()
+	}
+	ui.maybeStartGuide()
+}
+
+func (ui *App) markPending(section string) {
+	if !slices.Contains(ui.status.Pending, section) {
+		ui.status.Pending = append(ui.status.Pending, section)
 	}
 }
 
@@ -524,14 +722,23 @@ func (ui *App) refresh() {
 	}
 	if ui.refreshing {
 		ui.refreshPending = true
+		ui.statusGen++
 		return
 	}
 	ui.refreshing = true
+	ui.statusGen++
+	generation := ui.statusGen
 	spawn(func() {
 		status := ui.svc.Status()
 		fyne.Do(func() {
 			ui.refreshing = false
-			ui.setStatus(status, false)
+			if generation != ui.statusGen {
+				// A save (or navigation) superseded this read; never let an
+				// older snapshot overwrite newer local state.
+				ui.refreshPending = true
+			} else {
+				ui.setStatus(status, false)
+			}
 			if ui.refreshPending {
 				ui.refreshPending = false
 				ui.refresh()
@@ -545,12 +752,21 @@ func (ui *App) refresh() {
 func (ui *App) recheck(btn *widget.Button) {
 	ui.background(btn, func() func() {
 		status := ui.svc.Status()
-		return func() { ui.setStatus(status, true) }
+		return func() {
+			// The forced rebuild replaces the page from saved state; drop
+			// dirty flags for edits it is about to discard so the UI does
+			// not keep claiming unsaved changes.
+			ui.clearPageDirty(ui.current)
+			ui.setStatus(status, true)
+		}
 	})
 }
 
 // reload discards unsaved edits on the current page.
 func (ui *App) reload() {
+	ui.holdPage = false
+	ui.localSplitMode = nil
+	ui.clearPageDirty(ui.current)
 	ui.rebuild()
 	ui.refresh()
 }
@@ -587,18 +803,6 @@ func (ui *App) background(btn *widget.Button, work func() func()) {
 	})
 }
 
-// confirm asks before actions that interrupt traffic or change system state.
-func (ui *App) confirm(title, message, action string, run func()) {
-	d := dialog.NewConfirm(title, message, func(ok bool) {
-		if ok {
-			run()
-		}
-	}, ui.win)
-	d.SetConfirmText(action)
-	d.SetDismissText("取消")
-	d.Show()
-}
-
 // applyButton builds the runtime config and restarts the data plane.
 func (ui *App) applyButton(text string, importance widget.Importance) *widget.Button {
 	btn := button(text, importance, nil)
@@ -619,35 +823,24 @@ func (ui *App) applyButton(text string, importance widget.Importance) *widget.Bu
 	return btn
 }
 
-// tabs keeps the selected tab of a page across rebuilds.
-func (ui *App) tabs(key string, items ...*container.TabItem) *container.AppTabs {
-	tabs := container.NewAppTabs(items...)
-	if index := ui.tabIndex[key]; index > 0 && index < len(items) {
-		tabs.SelectIndex(index)
-	}
-	tabs.OnSelected = func(*container.TabItem) { ui.tabIndex[key] = tabs.SelectedIndex() }
-	return tabs
-}
-
 func (ui *App) info(title, message string) {
-	dialog.ShowInformation(title, message, ui.win)
+	ui.notice(title, message)
 }
 
 func (ui *App) err(title string, err error) {
 	if err == nil {
 		return
 	}
-	dialog.ShowError(fmt.Errorf("%s: %w", title, err), ui.win)
+	ui.notice(title, err.Error())
 }
 
 func (ui *App) showOutput(title, text string) {
-	entry := widget.NewMultiLineEntry()
-	entry.SetText(text)
-	entry.Wrapping = fyne.TextWrapWord
-	entry.Disable()
-	scroll := container.NewVScroll(entry)
+	label := widget.NewLabel(text)
+	label.Wrapping = fyne.TextWrapWord
+	label.Selectable = true
+	scroll := container.NewVScroll(label)
 	scroll.SetMinSize(fyne.NewSize(720, 360))
-	dialog.NewCustom(title, "关闭", scroll, ui.win).Show()
+	ui.showContent(title, scroll)
 }
 
 func labelValue(value string) fyne.CanvasObject {

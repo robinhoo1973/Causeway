@@ -2,6 +2,7 @@ package gui
 
 import (
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -58,6 +59,13 @@ func (f *fakeBackend) SaveLANGateway(cfg core.LANGatewayConfig) error {
 func (f *fakeBackend) SaveNode(node core.Node) (core.NodeView, error) {
 	f.savedNode = &node
 	return node.View(), nil
+}
+
+func (f *fakeBackend) SetSplitMode(mode core.SplitMode) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.status.Split.Mode = mode
+	return nil
 }
 
 func (f *fakeBackend) ProbeSites() (svcapp.SiteProbeResult, error) {
@@ -346,6 +354,176 @@ func TestSourcesUpdateFinishingAfterRebuildRepaintsTheShownPage(t *testing.T) {
 	}
 	if !slices.Contains(labelTexts(ui.scroll.Content), "更新完成：全部未变化") {
 		t.Fatal("update result is not shown on the current page")
+	}
+}
+
+func TestSplitModeUpdatesChromeWithoutRebuilding(t *testing.T) {
+	backend := &fakeBackend{status: configuredStatus()}
+	ui := newTestUI(t, backend, "rules")
+	page := ui.scroll.Content
+	test.Tap(findButton(t, ui.scroll.Content, core.ModeGlobal.Label()))
+	if ui.scroll.Content != page {
+		t.Fatal("switching split mode rebuilt the page and would drop policy edits")
+	}
+	if ui.status.Split.Mode != core.ModeGlobal {
+		t.Fatalf("local split mode = %v, want global", ui.status.Split.Mode)
+	}
+	if !strings.Contains(ui.statusbarText(), "待应用") || !strings.Contains(ui.statusbarText(), "分流规则") {
+		t.Fatalf("statusbar does not show the pending split section: %q", ui.statusbarText())
+	}
+}
+
+func TestTypingMarksDirtyAndNavigationAsks(t *testing.T) {
+	backend := &fakeBackend{status: configuredStatus()}
+	ui := newTestUI(t, backend, "node")
+	var target *widget.Entry
+	for _, entry := range findAll[*widget.Entry](ui.scroll.Content) {
+		if entry.PlaceHolder == "节点名称" {
+			target = entry
+			break
+		}
+	}
+	if target == nil {
+		t.Fatal("node name entry not found")
+	}
+	target.SetText("edited")
+	if !ui.pageDirty("node") {
+		t.Fatal("typing did not mark the node page dirty")
+	}
+	ui.showPage("overview")
+	if ui.current != "node" {
+		t.Fatal("navigation left a dirty page without confirmation")
+	}
+	if ui.modal == nil {
+		t.Fatal("dirty navigation did not open a confirmation")
+	}
+	ui.modal.confirm()
+	if ui.current != "overview" {
+		t.Fatalf("confirmed navigation landed on %q", ui.current)
+	}
+}
+
+func TestTabChipKeyboardMovesSelection(t *testing.T) {
+	backend := &fakeBackend{status: configuredStatus()}
+	ui := newTestUI(t, backend, "dns")
+	chips := findAll[*tabChip](ui.scroll.Content)
+	if len(chips) < 2 {
+		t.Fatal("dns page has fewer than two tab chips")
+	}
+	chips[0].TypedKey(&fyne.KeyEvent{Name: fyne.KeyRight})
+	if got := ui.tabIndex["dns"]; got != 1 {
+		t.Fatalf("tab index after Right = %d, want 1", got)
+	}
+}
+
+func TestModalEscapeDismissesWithoutRunning(t *testing.T) {
+	backend := &fakeBackend{status: configuredStatus()}
+	ui := newTestUI(t, backend, "overview")
+	ran := false
+	ui.confirm("测试", "确认？", "继续", func() { ran = true })
+	if ui.modal == nil {
+		t.Fatal("confirm did not open a modal")
+	}
+	ui.modal.dismiss()
+	if ran {
+		t.Fatal("dismissing the modal ran the action")
+	}
+	if ui.modal != nil {
+		t.Fatal("modal state was not cleared")
+	}
+}
+
+func TestGuideStartsCompletesAndPersists(t *testing.T) {
+	backend := &fakeBackend{status: configuredStatus()}
+	ui := newTestUI(t, backend, "overview")
+	ui.fyneApp.Preferences().SetInt(guidePrefKey, 0)
+	if ui.guide == nil {
+		t.Fatal("guide layer was not created")
+	}
+	ui.guide.Start(true)
+	if !ui.guide.visible || ui.guide.progress.Text == "" {
+		t.Fatal("guide did not start with a progress label")
+	}
+	ui.guide.finish()
+	if ui.guide.visible {
+		t.Fatal("guide stayed visible after finish")
+	}
+	if !ui.guideSeen() {
+		t.Fatal("finishing the guide did not persist the seen flag")
+	}
+}
+
+func TestGuideStopsBeforeDiscardingDirtyPage(t *testing.T) {
+	backend := &fakeBackend{status: configuredStatus()}
+	ui := newTestUI(t, backend, "overview")
+	ui.fyneApp.Preferences().SetInt(guidePrefKey, 0)
+	ui.guide.Start(true)
+	ui.navigate("node")
+	var target *widget.Entry
+	for _, entry := range findAll[*widget.Entry](ui.scroll.Content) {
+		if entry.PlaceHolder == "节点名称" {
+			target = entry
+			break
+		}
+	}
+	if target == nil {
+		t.Fatal("node name entry not found")
+	}
+	target.SetText("edited")
+	ui.guide.move(1)
+	if ui.guide.visible {
+		t.Fatal("guide continued and would navigate away from a dirty page")
+	}
+	if ui.current != "node" || !ui.pageDirty("node") {
+		t.Fatalf("dirty page was not preserved: current=%q dirty=%v", ui.current, ui.pageDirty("node"))
+	}
+}
+
+func TestGuideWithoutTargetsDoesNotPersistSeen(t *testing.T) {
+	backend := &fakeBackend{status: configuredStatus()}
+	ui := newTestUI(t, backend, "overview")
+	ui.fyneApp.Preferences().SetInt(guidePrefKey, 0)
+	ui.guide.steps = []guideStep{{title: "none", body: "none", target: func(*App) fyne.CanvasObject { return nil }}}
+	ui.guide.Start(true)
+	if ui.guide.visible {
+		t.Fatal("guide stayed visible with no targets")
+	}
+	if ui.guideSeen() {
+		t.Fatal("guide persisted the seen flag without showing a step")
+	}
+}
+
+func TestGuideSeenSkipsAutoButAllowsManualReplay(t *testing.T) {
+	backend := &fakeBackend{status: configuredStatus()}
+	ui := newTestUI(t, backend, "overview")
+	ui.fyneApp.Preferences().SetInt(guidePrefKey, guideVersion)
+	ui.guideArmed = true
+	ui.maybeStartGuide()
+	if ui.guide.visible {
+		t.Fatal("seen guide auto-started")
+	}
+	ui.startGuide(true)
+	if !ui.guide.visible {
+		t.Fatal("manual replay ignored the seen flag")
+	}
+	ui.guide.finish()
+}
+
+func TestGuideReducedMotionRestoresTarget(t *testing.T) {
+	backend := &fakeBackend{status: configuredStatus()}
+	ui := newTestUI(t, backend, "overview")
+	ui.fyneApp.Preferences().SetInt(guidePrefKey, 0)
+	ui.guide.animations = func() bool { return false }
+	ui.guide.Start(true)
+	if ui.guide.anim != nil {
+		t.Fatal("guide started an animation with animations disabled")
+	}
+	if len(ui.guide.pulsers) == 0 {
+		t.Fatal("guide did not keep a static pulser")
+	}
+	ui.guide.finish()
+	if ui.navButtons["overview"].hovered {
+		t.Fatal("static pulse did not restore the nav target")
 	}
 }
 

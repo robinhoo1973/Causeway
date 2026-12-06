@@ -19,6 +19,7 @@ type navItem struct {
 	icon     fyne.Resource
 	selected bool
 	hovered  bool
+	focused  bool
 	onTap    func()
 }
 
@@ -40,17 +41,21 @@ func (n *navItem) CreateRenderer() fyne.WidgetRenderer {
 	bg := canvas.NewRectangle(color.Transparent)
 	bg.CornerRadius = 8
 	accent := canvas.NewRectangle(color.Transparent)
+	focus := canvas.NewRectangle(color.Transparent)
+	focus.StrokeColor = colorBlue
+	focus.StrokeWidth = 2
+	focus.CornerRadius = 8
+	focus.Hide()
 	icon := widget.NewIcon(n.icon)
 	label := canvas.NewText(n.label, colorText)
 	label.TextSize = 14
-	label.FontSource = cjkFont
-	r := &navItemRenderer{item: n, bg: bg, accent: accent, icon: icon, label: label}
+	r := &navItemRenderer{item: n, bg: bg, accent: accent, focus: focus, icon: icon, label: label}
 	r.Refresh()
 	return r
 }
 
 func (n *navItem) MinSize() fyne.Size {
-	return fyne.NewSize(236, 48)
+	return fyne.NewSize(236, 44)
 }
 
 func (n *navItem) Tapped(*fyne.PointEvent) {
@@ -58,6 +63,19 @@ func (n *navItem) Tapped(*fyne.PointEvent) {
 		n.onTap()
 	}
 }
+
+func (n *navItem) FocusGained()   { n.focused = true; n.Refresh() }
+func (n *navItem) FocusLost()     { n.focused = false; n.Refresh() }
+func (n *navItem) TypedRune(rune) {}
+func (n *navItem) TypedKey(event *fyne.KeyEvent) {
+	switch event.Name {
+	case fyne.KeyReturn, fyne.KeyEnter, fyne.KeySpace:
+		n.Tapped(nil)
+	}
+}
+
+func (n *navItem) AccessibilityLabel() string             { return n.label }
+func (n *navItem) AccessibilityRole() fyne.AccessibleRole { return fyne.AccessibleRoleButton }
 
 func (n *navItem) MouseIn(*desktop.MouseEvent)    { n.hovered = true; n.Refresh() }
 func (n *navItem) MouseMoved(*desktop.MouseEvent) {}
@@ -69,6 +87,7 @@ type navItemRenderer struct {
 	item   *navItem
 	bg     *canvas.Rectangle
 	accent *canvas.Rectangle
+	focus  *canvas.Rectangle
 	icon   *widget.Icon
 	label  *canvas.Text
 }
@@ -82,6 +101,8 @@ func (r *navItemRenderer) Layout(size fyne.Size) {
 	)
 	r.bg.Move(fyne.NewPos(inset, 2))
 	r.bg.Resize(fyne.NewSize(size.Width-2*inset, size.Height-4))
+	r.focus.Move(fyne.NewPos(inset, 2))
+	r.focus.Resize(fyne.NewSize(size.Width-2*inset, size.Height-4))
 
 	if r.item.selected {
 		r.accent.Show()
@@ -93,13 +114,20 @@ func (r *navItemRenderer) Layout(size fyne.Size) {
 
 	r.icon.Move(fyne.NewPos(iconX, (size.Height-iconSz)/2))
 	r.icon.Resize(fyne.NewSize(iconSz, iconSz))
-	r.label.Move(fyne.NewPos(iconX+iconSz+gap, (size.Height-18)/2))
-	r.label.Resize(fyne.NewSize(size.Width-(iconX+iconSz+gap)-12, 18))
+	// Give the text the full row height; the painter centres it vertically,
+	// so it keeps working when the theme font size changes.
+	r.label.Move(fyne.NewPos(iconX+iconSz+gap, 0))
+	r.label.Resize(fyne.NewSize(size.Width-(iconX+iconSz+gap)-12, size.Height))
 }
 
 func (r *navItemRenderer) MinSize() fyne.Size { return r.item.MinSize() }
 
 func (r *navItemRenderer) Refresh() {
+	if r.item.focused {
+		r.focus.Show()
+	} else {
+		r.focus.Hide()
+	}
 	if r.item.selected {
 		r.bg.FillColor = colorAccentDim
 		r.accent.FillColor = colorAccent
@@ -116,12 +144,13 @@ func (r *navItemRenderer) Refresh() {
 	}
 	r.bg.Refresh()
 	r.accent.Refresh()
+	r.focus.Refresh()
 	r.label.Refresh()
 	r.icon.Refresh()
 }
 
 func (r *navItemRenderer) Objects() []fyne.CanvasObject {
-	return []fyne.CanvasObject{r.bg, r.accent, r.icon, r.label}
+	return []fyne.CanvasObject{r.bg, r.accent, r.focus, r.icon, r.label}
 }
 
 func (r *navItemRenderer) Destroy() {}

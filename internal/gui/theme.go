@@ -11,7 +11,13 @@ import (
 //go:embed assets/DroidSansFallbackFull.ttf
 var cjkFontData []byte
 
-var cjkFont = fyne.NewStaticResource("DroidSansFallbackFull.ttf", cjkFontData)
+//go:embed assets/CausewaySansSC-Bold.otf
+var cjkBoldFontData []byte
+
+var (
+	cjkFont     = fyne.NewStaticResource("DroidSansFallbackFull.ttf", cjkFontData)
+	cjkBoldFont = fyne.NewStaticResource("CausewaySansSC-Bold.otf", cjkBoldFontData)
+)
 
 var (
 	colorBackground = color.NRGBA{R: 0x0b, G: 0x0e, B: 0x12, A: 0xff}
@@ -43,8 +49,13 @@ func (causewayTheme) Color(name fyne.ThemeColorName, variant fyne.ThemeVariant) 
 		return colorAccent
 	case theme.ColorNameHyperlink:
 		return colorBlue
-	case theme.ColorNameFocus, theme.ColorNameSelection:
-		return color.NRGBA{R: 0x58, G: 0xd3, B: 0xa5, A: 0x40}
+	case theme.ColorNameFocus:
+		// A translucent overlay: Fyne blends this over the button background.
+		// Blue stays visible on the green primary and red danger fills, where
+		// the old accent-tinted focus colour disappeared.
+		return color.NRGBA{R: 0x6c, G: 0xb6, B: 0xff, A: 0x80}
+	case theme.ColorNameSelection:
+		return color.NRGBA{R: 0x58, G: 0xd3, B: 0xa5, A: 0x66}
 	case theme.ColorNameButton:
 		return colorPanel2
 	case theme.ColorNameDisabledButton:
@@ -52,21 +63,26 @@ func (causewayTheme) Color(name fyne.ThemeColorName, variant fyne.ThemeVariant) 
 	case theme.ColorNameDisabled:
 		return colorFaint
 	case theme.ColorNameHover:
-		return color.NRGBA{R: 0x22, G: 0x2d, B: 0x38, A: 0xff}
+		// Translucent white keeps white-on-panel and dark-on-primary button
+		// labels readable while still giving a visible hover response.
+		return color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x1f}
 	case theme.ColorNamePressed:
-		return color.NRGBA{R: 0x2a, G: 0x38, B: 0x44, A: 0xff}
+		return color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0x40}
 	case theme.ColorNameInputBackground:
 		return color.NRGBA{R: 0x0e, G: 0x14, B: 0x1a, A: 0xff}
 	case theme.ColorNameInputBorder:
-		return colorLine
+		// 3.2:1 against the panel and 3.4:1 against the input fill.
+		return color.NRGBA{R: 0x5a, G: 0x6b, B: 0x7d, A: 0xff}
 	case theme.ColorNamePlaceHolder:
 		return colorFaint
 	case theme.ColorNameHeaderBackground:
 		return colorPanel2
 	case theme.ColorNameMenuBackground, theme.ColorNameOverlayBackground:
 		return colorPanel
-	case theme.ColorNameSeparator, theme.ColorNameShadow:
+	case theme.ColorNameSeparator:
 		return colorLineSoft
+	case theme.ColorNameShadow:
+		return color.NRGBA{R: 0x00, G: 0x00, B: 0x00, A: 0x99}
 	case theme.ColorNameError:
 		return colorRed
 	case theme.ColorNameSuccess:
@@ -74,7 +90,7 @@ func (causewayTheme) Color(name fyne.ThemeColorName, variant fyne.ThemeVariant) 
 	case theme.ColorNameWarning:
 		return colorAmber
 	case theme.ColorNameScrollBar:
-		return colorLine
+		return color.NRGBA{R: 0x5a, G: 0x6b, B: 0x7d, A: 0xff}
 	case theme.ColorNameScrollBarBackground:
 		return colorBackground
 	case theme.ColorNameForegroundOnPrimary, theme.ColorNameForegroundOnError,
@@ -88,6 +104,9 @@ func (causewayTheme) Color(name fyne.ThemeColorName, variant fyne.ThemeVariant) 
 }
 
 func (causewayTheme) Font(style fyne.TextStyle) fyne.Resource {
+	if style.Bold {
+		return cjkBoldFont
+	}
 	return cjkFont
 }
 
@@ -102,21 +121,27 @@ func (causewayTheme) Size(name fyne.ThemeSizeName) float32 {
 	case theme.SizeNameInnerPadding:
 		return 8
 	case theme.SizeNameText:
-		return 13
+		return 14
 	case theme.SizeNameHeadingText:
 		return 22
 	case theme.SizeNameSubHeadingText:
 		return 16
 	case theme.SizeNameCaptionText:
-		return 11
+		return 12
+	case theme.SizeNameLineSpacing:
+		return 6
 	case theme.SizeNameInputBorder:
 		return 1
 	case theme.SizeNameInputRadius, theme.SizeNameSelectionRadius:
-		return 7
+		return 8
+	case theme.SizeNameButtonRadius:
+		return 8
+	case theme.SizeNameCardRadius:
+		return 12
 	case theme.SizeNameScrollBar:
-		return 9
+		return 10
 	case theme.SizeNameScrollBarSmall:
-		return 5
+		return 6
 	case theme.SizeNameSeparatorThickness:
 		return 1
 	case theme.SizeNameInlineIcon:

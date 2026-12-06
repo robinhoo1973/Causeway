@@ -147,6 +147,7 @@ sing-box 1.14 已移除 ShadowsocksR，因此不支持 `ssr://` 链接。
 - [LAN 网关](docs/LAN-GATEWAY.md)
 - [版本与发布](docs/VERSIONING.md)
 - [测试与验证](docs/TESTING.md)
+- [功能引导](docs/TOUR.md)
 - [安全说明](SECURITY.md)
 - [变更记录](CHANGELOG.md)
 

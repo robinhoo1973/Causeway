@@ -9,6 +9,7 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/widget"
 
 	svcapp "github.com/robinhoo1973/causeway/internal/app"
@@ -17,8 +18,8 @@ import (
 
 func (ui *App) pageOverview() fyne.CanvasObject {
 	status := ui.status
-	policy := activePolicy(status)
-	viaUpstream := upstreamInUse(status.Upstream, policy)
+	policy := status.Bridge.Policy(status.NetworkMode)
+	viaUpstream := core.UpstreamInUse(status.Upstream, policy)
 	running := dataPlaneRunning(status)
 
 	stateText, stateColor, stateTone := "数据面未运行", colorAmber, "mixed"
@@ -74,10 +75,10 @@ func (ui *App) pageOverview() fyne.CanvasObject {
 		{"凭据", secretState(status.Node)},
 		{"上游", upstreamSummary(status.Upstream) + " · " + upstreamState},
 	}
-	nodePanel := panel("节点详情", dataTable([]string{"字段", "值"}, nodeRows))
+	nodePanel := panel("节点详情", weightedTable([]tableColumn{{title: "字段", weight: 1}, {title: "值", weight: 3}}, nodeRows))
 
 	rulePanel := panel("用户策略概览", container.NewVBox(
-		dataTable([]string{"动作", "数量"}, [][]string{
+		weightedTable([]tableColumn{{title: "动作", weight: 2}, {title: "数量", weight: 1, align: fyne.TextAlignTrailing}}, [][]string{
 			{"代理", strconv.Itoa(proxyCount)},
 			{"直连", strconv.Itoa(directCount)},
 			{"拦截", strconv.Itoa(blockCount)},
@@ -94,15 +95,25 @@ func (ui *App) pageOverview() fyne.CanvasObject {
 		button("配置网络策略", widget.MediumImportance, func() { ui.showPage("bridge") }),
 	))
 
-	actions := container.NewHBox(
-		ui.checkNodeButton("检查节点配置", widget.MediumImportance),
-		ui.applyButton("应用变更", widget.HighImportance),
-		wrappedMuted("应用会先做引擎预检，再替换运行配置并重启数据面，网络会短暂中断。"),
-	)
-	return container.NewVBox(
+	var actions fyne.CanvasObject
+	if !status.NodeConfigured {
+		actions = container.NewVBox(
+			container.NewHBox(button("导入或配置节点", widget.HighImportance, func() { ui.showPage("node") })),
+			wrappedMuted("尚未配置节点。先导入分享链接或手动填写服务器信息，保存后点击「应用变更」。"),
+		)
+	} else {
+		actions = container.NewVBox(
+			container.NewHBox(
+				ui.checkNodeButton("检查节点配置", widget.MediumImportance),
+				ui.applyButton("应用变更", widget.HighImportance),
+			),
+			wrappedMuted("应用会先做引擎预检，再替换运行配置并重启数据面，网络会短暂中断。"),
+		)
+	}
+	return container.New(layout.NewCustomPaddedVBoxLayout(16),
 		heroPanel,
-		ui.siteTilesPanel(),
 		actions,
+		ui.siteTilesPanel(),
 		container.NewGridWithColumns(2, nodePanel, rulePanel),
 		bridgePanel,
 	)
@@ -136,10 +147,14 @@ func (ui *App) pageNode() fyne.CanvasObject {
 			}
 		})
 	}
-	importPanel := panel("从分享链接导入", container.NewVBox(
+	importPanel := panel("从分享链接导入", container.NewBorder(
+		nil,
+		container.NewVBox(
+			wrappedMuted("链接只在本机解析，界面不回显凭据；导入时做格式与凭据校验，不建立真实连接。拒绝关闭证书校验的链接。"),
+			container.NewHBox(importBtn),
+		),
+		nil, nil,
 		field("节点链接", urlEntry),
-		importBtn,
-		wrappedMuted("链接只在本机解析，界面不回显凭据；导入时做格式与凭据校验，不建立真实连接。拒绝关闭证书校验的链接。"),
 	))
 
 	nodeLabels := make([]string, 0, len(status.Nodes))
@@ -268,6 +283,9 @@ func (ui *App) pageNode() fyne.CanvasObject {
 		node.Transport.ServiceName = strings.TrimSpace(serviceName.Text)
 		return node, nil
 	}
+	ui.watch("node", name, protocol, server, port, uuid, password, method, flow, publicKey, shortID,
+		transport, host, path, serviceName, sni, alpn, fingerprint, obfsPassword)
+
 	saveBtn := button("保存并检查", widget.HighImportance, nil)
 	saveBtn.OnTapped = func() {
 		node, err := collect()
@@ -281,40 +299,55 @@ func (ui *App) pageNode() fyne.CanvasObject {
 			}
 			result, err := ui.svc.TestNode()
 			return func() {
+				ui.clearDirty("node")
 				ui.refresh()
 				if err != nil {
 					ui.err("节点已保存，但引擎检查失败", err)
 					return
 				}
-				ui.showOutput("节点已保存 · 引擎检查", checkReport(result))
+				ui.showOutput("节点已保存 · 引擎检查", "已保存，点击「应用变更」后生效。\n\n"+checkReport(result))
 			}
 		})
 	}
 
-	form := widget.NewForm(
+	group := func(title string, form *widget.Form) fyne.CanvasObject {
+		return bounded(480, container.NewVBox(subheading(title), form))
+	}
+	connectionForm := widget.NewForm(
 		widget.NewFormItem("名称", name),
 		widget.NewFormItem("协议", protocol),
 		widget.NewFormItem("服务器", server),
 		widget.NewFormItem("端口", port),
+	)
+	credentialForm := widget.NewForm(
 		widget.NewFormItem("UUID", uuid),
 		widget.NewFormItem("密码", password),
 		widget.NewFormItem("Obfs 密码", obfsPassword),
-		widget.NewFormItem("Method", method),
+		widget.NewFormItem("加密方式", method),
 		widget.NewFormItem("Flow", flow),
-		widget.NewFormItem("Reality Public Key", publicKey),
-		widget.NewFormItem("Reality Short ID", shortID),
-		widget.NewFormItem("传输", transport),
-		widget.NewFormItem("Host", host),
-		widget.NewFormItem("路径", path),
-		widget.NewFormItem("gRPC 服务名", serviceName),
+	)
+	tlsForm := widget.NewForm(
+		widget.NewFormItem("Reality 公钥", publicKey),
+		widget.NewFormItem("Short ID", shortID),
 		widget.NewFormItem("TLS SNI", sni),
 		widget.NewFormItem("ALPN", alpn),
 		widget.NewFormItem("指纹", fingerprint),
 	)
+	transportForm := widget.NewForm(
+		widget.NewFormItem("传输", transport),
+		widget.NewFormItem("Host", host),
+		widget.NewFormItem("路径", path),
+		widget.NewFormItem("gRPC 服务名", serviceName),
+	)
 	manualPanel := panel("手动配置", container.NewVBox(
-		form,
+		container.NewGridWithColumns(2,
+			group("连接", connectionForm),
+			group("凭据", credentialForm),
+			group("TLS / Reality", tlsForm),
+			group("传输", transportForm),
+		),
 		wrappedMuted("节点按名称保存：改名会另存为新节点并成为当前节点。凭据留空保留当前值；更换服务器或协议时必须重新输入。"),
-		container.NewHBox(saveBtn, button("恢复已保存值", widget.LowImportance, ui.reload)),
+		container.NewHBox(saveBtn, ui.applyButton("应用变更", widget.MediumImportance), button("恢复已保存值", widget.LowImportance, ui.reload)),
 	))
 
 	upstreamPanel := panel("上游出口", container.NewVBox(
@@ -322,14 +355,16 @@ func (ui *App) pageNode() fyne.CanvasObject {
 		button("配置上游出口", widget.MediumImportance, func() { ui.showPage("bridge") }),
 	))
 
-	checkPanel := panel("引擎检查", container.NewVBox(
+	checkPanel := panel("引擎检查", container.NewBorder(
 		wrappedBody("生成运行配置并调用内嵌引擎检查；不启动服务、不修改系统，也不建立真实连接。连通性请看总览的站点检测。"),
-		ui.checkNodeButton("运行检查", widget.HighImportance),
+		container.NewHBox(ui.checkNodeButton("运行检查", widget.HighImportance)),
+		nil, nil,
 	))
-	return container.NewVBox(
+	return container.New(layout.NewCustomPaddedVBoxLayout(16),
 		libraryPanel,
 		container.NewGridWithColumns(2, importPanel, checkPanel),
-		container.NewGridWithColumns(2, manualPanel, upstreamPanel),
+		manualPanel,
+		upstreamPanel,
 	)
 }
 
@@ -357,21 +392,6 @@ func checkReport(result svcapp.CheckResult) string {
 		verdict = "未通过"
 	}
 	return fmt.Sprintf("引擎配置检查：%s\n引擎：%s\n运行配置：%s\n\n%s", verdict, result.Engine, result.ConfigPath, result.Output)
-}
-
-// activePolicy mirrors core.BuildRuntimeConfig: an unset policy falls back
-// to the default policy of that network mode.
-func activePolicy(status svcapp.ServiceStatus) core.BridgePolicy {
-	policy := status.Bridge.Policies[status.NetworkMode]
-	if policy.Mode == "" {
-		policy = core.DefaultBridgeConfig().Policies[status.NetworkMode]
-	}
-	return policy
-}
-
-// upstreamInUse mirrors the upstream detour rule of the runtime config.
-func upstreamInUse(up core.Upstream, policy core.BridgePolicy) bool {
-	return policy.Exit == core.ExitCompany && up.Mode != "direct" && up.Host != "" && up.Port > 0
 }
 
 func nodeHop(node core.NodeView) string {
@@ -415,15 +435,19 @@ func nodeLabel(node core.NodeView) string {
 }
 
 func metric(label, value, detail string) fyne.CanvasObject {
+	// Values such as "embedded sing-box" are wider than a quarter-width card
+	// at the default window size; keep them inside the card.
+	valueLabel := heading(value)
+	valueLabel.Truncation = fyne.TextTruncateEllipsis
 	return panel("", container.NewVBox(
 		muted(label),
-		heading(value),
+		valueLabel,
 		muted(detail),
 	))
 }
 
 func upstreamSummary(up core.Upstream) string {
-	if up.Host == "" || up.Port == 0 {
+	if !up.Configured() {
 		return "未配置"
 	}
 	return net.JoinHostPort(up.Host, strconv.Itoa(up.Port))

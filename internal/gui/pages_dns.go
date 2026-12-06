@@ -7,6 +7,7 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/widget"
 
 	svcapp "github.com/robinhoo1973/causeway/internal/app"
@@ -19,17 +20,17 @@ func (ui *App) pageDNS() fyne.CanvasObject {
 	enabled.SetChecked(dns.Enabled)
 	mode := widget.NewSelect([]string{"hijack", "native", "disabled"}, nil)
 	mode.SetSelected(firstNonEmpty(dns.Mode, "hijack"))
+	var collectDNS func() core.DNSConfig
 	apply := button("保存并应用", widget.HighImportance, nil)
 	apply.OnTapped = func() {
-		next := ui.status.DNS
-		next.Enabled = enabled.Checked
-		next.Mode = mode.Selected
+		next := collectDNS()
 		ui.background(apply, func() func() {
 			if err := ui.svc.SaveDNS(next); err != nil {
 				return func() { ui.err("保存 DNS 失败", err) }
 			}
 			result, err := ui.svc.Apply()
 			return func() {
+				ui.clearDirty("dns")
 				ui.invalidatePathResults()
 				ui.refresh()
 				if err != nil {
@@ -68,26 +69,20 @@ func (ui *App) pageDNS() fyne.CanvasObject {
 	remote := entry(dns.Remote.Address)
 	bootstrap := entry(dns.Bootstrap.Address)
 	company := entry(dns.Company.Address)
-	saveUpstreams := button("保存上游", widget.HighImportance, nil)
+	saveUpstreams := button("保存上游", widget.MediumImportance, nil)
 	saveUpstreams.OnTapped = func() {
-		next := ui.status.DNS
-		next.Domestic.Address = trimmed(domestic)
-		next.Remote.Address = trimmed(remote)
-		next.Bootstrap.Address = trimmed(bootstrap)
-		next.Company.Address = trimmed(company)
-		next.Company.Enabled = next.Company.Address != ""
-		ui.saveDNS(saveUpstreams, next, "DNS 上游配置已写入；点击「保存并应用」后生效。")
+		ui.saveDNS(saveUpstreams, collectDNS(), "DNS 上游配置已写入；点击「保存并应用」后生效。")
 	}
 	upstreamTab := container.NewVBox(
-		panel("国内 DNS", container.NewVBox(field("地址", domestic), muted("UDP · 直连"))),
-		panel("远端 DNS", container.NewVBox(field("地址", remote), muted("DoH · 经节点 · 用 Bootstrap 解析主机名"))),
-		panel("Bootstrap DNS", container.NewVBox(field("地址", bootstrap), muted("直连；用于解析远端 DoH 主机名。"))),
-		panel("公司内网 DNS", container.NewVBox(field("地址", company), muted("留空表示不使用；网络策略 DNS 为「原 DNS」时作为默认解析。"))),
-		saveUpstreams,
+		panel("国内 DNS", container.NewVBox(bounded(420, field("地址", domestic)), muted("UDP · 直连"))),
+		panel("远端 DNS", container.NewVBox(bounded(420, field("地址", remote)), muted("DoH · 经节点 · 用 Bootstrap 解析主机名"))),
+		panel("Bootstrap DNS", container.NewVBox(bounded(420, field("地址", bootstrap)), muted("直连；用于解析远端 DoH 主机名。"))),
+		panel("公司内网 DNS", container.NewVBox(bounded(420, field("地址", company)), muted("留空表示不使用；网络策略 DNS 为「原 DNS」时作为默认解析。"))),
+		container.NewHBox(saveUpstreams),
 	)
 
 	rulesTab := container.NewVBox(
-		panel("解析顺序（当前网络模式："+ui.status.NetworkMode.Label()+"）", dataTable([]string{"#", "匹配", "动作", "解析服务器"}, dnsRuleRows(ui.status))),
+		panel("解析顺序（当前网络模式："+ui.status.NetworkMode.Label()+"）", weightedTable([]tableColumn{{title: "#", weight: 0.5, align: fyne.TextAlignTrailing}, {title: "匹配", weight: 2}, {title: "动作", weight: 1}, {title: "解析服务器", weight: 2}}, dnsRuleRows(ui.status))),
 		wrappedMuted("规则集未就绪时对应行不参与匹配；DNS 接管关闭时以上规则都不生效。"),
 	)
 
@@ -99,10 +94,27 @@ func (ui *App) pageDNS() fyne.CanvasObject {
 	blockDoT := checkbox("阻断 DoT 853（尚未生效）", dns.BlockDoT)
 	blockDoH := checkbox("阻断已知 DoH（尚未生效）", dns.BlockKnownDoH)
 	portal := checkbox("门户放行（尚未生效）", dns.PortalBypass)
-	strict := checkbox("strict_route", dns.StrictRoute)
-	saveProtect := button("保存防护设置", widget.HighImportance, nil)
+	strict := checkbox("严格路由（strict_route）", dns.StrictRoute)
+	saveProtect := button("保存防护设置", widget.MediumImportance, nil)
 	saveProtect.OnTapped = func() {
+		ui.saveDNS(saveProtect, collectDNS(), "DNS 防护设置已写入；点击「保存并应用」后生效。")
+	}
+
+	// One collector for every save on this page. Saving the upstreams or the
+	// protection tab must not silently abandon edits made in another tab.
+	collectDNS = func() core.DNSConfig {
 		next := ui.status.DNS
+		next.Enabled = enabled.Checked
+		// An out-of-enum stored mode leaves the Select empty; keep it so the
+		// save fails validation instead of Normalize silently rewriting it.
+		if mode.Selected != "" {
+			next.Mode = mode.Selected
+		}
+		next.Domestic.Address = trimmed(domestic)
+		next.Remote.Address = trimmed(remote)
+		next.Bootstrap.Address = trimmed(bootstrap)
+		next.Company.Address = trimmed(company)
+		next.Company.Enabled = next.Company.Address != ""
 		next.IPv6 = ipv6.Checked
 		next.FakeIP = fakeIP.Checked
 		next.Cache = cache.Checked
@@ -111,8 +123,11 @@ func (ui *App) pageDNS() fyne.CanvasObject {
 		next.BlockKnownDoH = blockDoH.Checked
 		next.PortalBypass = portal.Checked
 		next.StrictRoute = strict.Checked
-		ui.saveDNS(saveProtect, next, "DNS 防护设置已写入；点击「保存并应用」后生效。")
+		return next
 	}
+
+	ui.watch("dns", enabled, mode, domestic, remote, bootstrap, company,
+		ipv6, fakeIP, cache, failClosed, blockDoT, blockDoH, portal, strict)
 
 	ui.leakBox = container.NewVBox()
 	ui.renderLeakResult()
@@ -151,7 +166,7 @@ func (ui *App) pageDNS() fyne.CanvasObject {
 		panel("防泄漏", container.NewVBox(
 			ipv6, fakeIP, cache, failClosed, blockDoT, blockDoH, portal, strict,
 			wrappedMuted("标注「尚未生效」的选项会保存到配置，但当前版本的运行配置还不使用它们；泄漏测试会把它们标为「未验证」。"),
-			saveProtect,
+			container.NewHBox(saveProtect),
 		)),
 		panel("泄漏测试", container.NewVBox(
 			ui.leakBox,
@@ -165,7 +180,7 @@ func (ui *App) pageDNS() fyne.CanvasObject {
 		container.NewTabItem("分流规则", rulesTab),
 		container.NewTabItem("泄漏防护", protectTab),
 	)
-	return container.NewVBox(
+	return container.New(layout.NewCustomPaddedVBoxLayout(16),
 		panel("DNS 接管", container.NewVBox(
 			container.NewHBox(enabled, mode, apply),
 			muted(fmt.Sprintf("TUN %s · DNS %s · 平台 %s", dns.TUNAddress, dns.DNSAddress, ui.status.Platform)),
@@ -182,6 +197,7 @@ func (ui *App) saveDNS(btn *widget.Button, dns core.DNSConfig, message string) {
 				ui.err("保存 DNS 失败", err)
 				return
 			}
+			ui.clearDirty("dns")
 			ui.invalidatePathResults()
 			ui.info("已保存", message)
 			ui.refresh()
@@ -229,7 +245,7 @@ func (ui *App) leakResultView() fyne.CanvasObject {
 	}
 	return container.NewVBox(
 		container.NewHBox(statusDot(color), subheading(summary), muted("测试于 "+ui.leakAt.Format("15:04:05"))),
-		dataTable([]string{"结果", "检查项", "说明"}, rows),
+		weightedTable([]tableColumn{{title: "结果", weight: 0.6}, {title: "检查项", weight: 1.4}, {title: "说明", weight: 3}}, rows),
 		wrappedMuted("「未验证」表示当前平台或运行时无法确认该保护，不代表已生效。"),
 	)
 }
@@ -247,7 +263,7 @@ func dnsRuleRows(status svcapp.ServiceStatus) [][]string {
 		rows = append(rows, []string{"广告域名（adlist / geosite-ads）", "拦截", "DROP"})
 	}
 	rows = append(rows, []string{"海外域名（gfwlist / geolocation-!cn）", "经节点解析", remote})
-	policy := activePolicy(status)
+	policy := status.Bridge.Policy(status.NetworkMode)
 	final := []string{"其余域名", "经节点解析", remote}
 	switch {
 	case policy.DNS == core.DNSBlock:

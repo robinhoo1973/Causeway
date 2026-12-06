@@ -12,6 +12,7 @@ import (
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/driver"
 	"fyne.io/fyne/v2/driver/desktop"
+	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
@@ -44,30 +45,27 @@ func titlebarMode() string {
 func (ui *App) buildCustomTitlebar() fyne.CanvasObject {
 	icon := logoImage(22)
 	title := widget.NewLabelWithStyle("Causeway", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
-	titleBox := container.NewVBox(title)
+	left := container.NewHBox(icon, title)
 	if versionText := ui.versionLabel(); versionText != "" {
 		versionLabel := canvas.NewText(versionText, colorMuted)
-		versionLabel.TextSize = 10
-		versionLabel.FontSource = cjkFont
-		titleBox.Add(versionLabel)
+		versionLabel.TextSize = 11
+		left.Add(versionLabel)
 	}
-	left := container.NewHBox(icon, titleBox)
 
 	adminLabel := "用户模式"
 	if platform.IsElevated() {
 		adminLabel = "管理员模式"
 	}
-	engine := firstNonEmpty(ui.status.Engine, "sing-box")
 	chips := container.NewHBox(
-		chip(engine, "direct"),
-		chip(ui.status.NetworkMode.Label(), "direct"),
-		chip(adminLabel, "direct"),
+		chip(engineLabel(ui.status.Engine), "proxy"),
+		chip(ui.status.NetworkMode.Label(), ""),
+		chip(adminLabel, ""),
 	)
 
 	minBtn := newTitleControl(theme.WindowMinimizeIcon(), func() { windowMinimize() })
 	ui.maxBtn = widget.NewButtonWithIcon("", theme.WindowMaximizeIcon(), ui.toggleMaximize)
 	ui.maxBtn.Importance = widget.LowImportance
-	maxBtn := container.NewGridWrap(fyne.NewSize(42, 38), ui.maxBtn)
+	maxBtn := container.NewGridWrap(fyne.NewSize(40, 40), ui.maxBtn)
 	closeBtn := newTitleControl(theme.WindowCloseIcon(), ui.requestClose)
 	right := container.NewHBox(chips, minBtn, maxBtn, closeBtn)
 
@@ -76,9 +74,8 @@ func (ui *App) buildCustomTitlebar() fyne.CanvasObject {
 	bg := canvas.NewRectangle(colorPanel2)
 	bg.StrokeColor = colorLineSoft
 	bg.StrokeWidth = 1
-	bar := container.NewStack(bg, content)
-	bar.Resize(fyne.NewSize(0, 40))
-	return bar
+	inset := container.New(layout.NewCustomPaddedLayout(0, 0, 12, 0), content)
+	return container.New(fixedHeightLayout{height: 40}, container.NewStack(bg, inset))
 }
 
 func (ui *App) toggleMaximize() {
@@ -107,30 +104,43 @@ func (ui *App) updateMaximizeIcon() {
 func newTitleControl(icon fyne.Resource, tapped func()) fyne.CanvasObject {
 	b := widget.NewButtonWithIcon("", icon, tapped)
 	b.Importance = widget.LowImportance
-	return container.NewGridWrap(fyne.NewSize(42, 38), b)
+	return container.NewGridWrap(fyne.NewSize(40, 40), b)
 }
 
 func (ui *App) tryCustomTitlebar() {
-	if titlebarMode() == "native" || ui.titleHost == nil || ui.customTitle == nil {
+	if ui.titleHost == nil || ui.customTitle == nil {
+		return
+	}
+	if titlebarMode() == "native" {
+		ui.hideInAppTitlebar()
 		return
 	}
 	nw, ok := ui.win.(driver.NativeWindow)
 	if !ok {
+		ui.hideInAppTitlebar()
 		return
 	}
 	nw.RunNative(func(ctx any) {
 		x11, ok := ctx.(driver.X11WindowContext)
 		if !ok || x11.WindowHandle == 0 {
+			fyne.Do(func() { ui.hideInAppTitlebar() })
 			return
 		}
 		handle := x11.WindowHandle
 		go func() {
 			if !stripNativeTitlebar(handle) {
+				fyne.Do(func() { ui.hideInAppTitlebar() })
 				return
 			}
 			fyne.Do(func() {
 				ui.titleHost.Objects = []fyne.CanvasObject{ui.customTitle}
 				ui.titleHost.Refresh()
+				// Replacing the titlebar changes the top Border height; the
+				// parent must be asked to measure again.
+				if content := ui.win.Content(); content != nil {
+					content.Refresh()
+					ui.win.Canvas().Refresh(content)
+				}
 				if ui.resizeOverlay != nil {
 					ui.resizeOverlay.Show()
 					ui.resizeOverlay.Refresh()
@@ -140,6 +150,25 @@ func (ui *App) tryCustomTitlebar() {
 			})
 		}()
 	})
+}
+
+// hideInAppTitlebar keeps the native window chrome when client-side
+// decorations are not active, so Wayland/native mode never shows two title
+// bars.
+func (ui *App) hideInAppTitlebar() {
+	if ui.titleHost != nil {
+		ui.titleHost.Hide()
+		ui.titleHost.Refresh()
+	}
+	// Hiding the root Border's top object must re-run the parent layout or the
+	// reclaimed strip stays allocated until the window is resized. The custom
+	// titlebar success path refreshes the content for the same reason.
+	if ui.win != nil {
+		if content := ui.win.Content(); content != nil {
+			content.Refresh()
+			ui.win.Canvas().Refresh(content)
+		}
+	}
 }
 
 func (ui *App) requestClose() {
@@ -213,7 +242,7 @@ func (r *resizeSurface) Dragged(e *fyne.DragEvent) {
 func (r *resizeSurface) DragEnd() { r.dragging = false }
 
 func restoreIcon() fyne.Resource {
-	svg := `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path fill="none" stroke="#e5e7eb" stroke-width="1.2" d="M5 3h7v7H5zM3 6h2v6h6v2H3z"/></svg>`
+	svg := `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path fill="none" stroke="#e9eef5" stroke-width="1.2" d="M5 3h7v7H5zM3 6h2v6h6v2H3z"/></svg>`
 	return fyne.NewStaticResource("windowRestore", []byte(svg))
 }
 
@@ -234,8 +263,11 @@ func (l *resizeOverlayLayout) MinSize(objects []fyne.CanvasObject) fyne.Size {
 }
 
 func (l *resizeOverlayLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
-	const edge = 6
-	if len(objects) != 8 || size.Width <= edge*2 || size.Height <= edge*2 {
+	const (
+		edge   = 8
+		corner = 16
+	)
+	if len(objects) != 8 || size.Width <= corner*2 || size.Height <= corner*2 {
 		for _, o := range objects {
 			o.Hide()
 		}
@@ -244,23 +276,23 @@ func (l *resizeOverlayLayout) Layout(objects []fyne.CanvasObject, size fyne.Size
 	w, h := size.Width, size.Height
 	positions := []fyne.Position{
 		fyne.NewPos(0, 0),
-		fyne.NewPos(edge, 0),
-		fyne.NewPos(w-edge, 0),
-		fyne.NewPos(w-edge, edge),
-		fyne.NewPos(w-edge, h-edge),
-		fyne.NewPos(edge, h-edge),
-		fyne.NewPos(0, h-edge),
-		fyne.NewPos(0, edge),
+		fyne.NewPos(corner, 0),
+		fyne.NewPos(w-corner, 0),
+		fyne.NewPos(w-edge, corner),
+		fyne.NewPos(w-corner, h-corner),
+		fyne.NewPos(corner, h-edge),
+		fyne.NewPos(0, h-corner),
+		fyne.NewPos(0, corner),
 	}
 	sizes := []fyne.Size{
-		fyne.NewSize(edge, edge),
-		fyne.NewSize(w-2*edge, edge),
-		fyne.NewSize(edge, edge),
-		fyne.NewSize(edge, h-2*edge),
-		fyne.NewSize(edge, edge),
-		fyne.NewSize(w-2*edge, edge),
-		fyne.NewSize(edge, edge),
-		fyne.NewSize(edge, h-2*edge),
+		fyne.NewSize(corner, corner),
+		fyne.NewSize(w-2*corner, edge),
+		fyne.NewSize(corner, corner),
+		fyne.NewSize(edge, h-2*corner),
+		fyne.NewSize(corner, corner),
+		fyne.NewSize(w-2*corner, edge),
+		fyne.NewSize(corner, corner),
+		fyne.NewSize(edge, h-2*corner),
 	}
 	for i, o := range objects {
 		o.Show()

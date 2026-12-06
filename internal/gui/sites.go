@@ -64,14 +64,12 @@ func newSiteTile(key, label string) *siteTileUI {
 	iconBox := container.NewGridWrap(fyne.NewSize(34, 34), icon)
 
 	dot := canvas.NewCircle(colorMuted)
-	dotBox := container.NewGridWrap(fyne.NewSize(8, 8), dot)
+	dotBox := container.NewCenter(container.NewGridWrap(fyne.NewSize(8, 8), dot))
 	value := canvas.NewText("…", colorMuted)
-	value.TextSize = 11
+	value.TextSize = 12
 	value.TextStyle = fyne.TextStyle{Bold: true}
-	value.FontSource = cjkFont
 	name := canvas.NewText(label, colorMuted)
 	name.TextSize = 12
-	name.FontSource = cjkFont
 	name.Alignment = fyne.TextAlignCenter
 	status := container.NewCenter(container.NewHBox(dotBox, value))
 	content := container.NewVBox(container.NewCenter(iconBox), container.NewCenter(name), status)
@@ -129,7 +127,8 @@ func (ui *App) siteTilesPanel() fyne.CanvasObject {
 	ui.sites.tiles = tiles
 	ui.sites.status = muted("")
 	ui.renderSiteProbe()
-	if ui.sites.result == nil || time.Since(ui.sites.at) > siteProbeMaxAge {
+	if ui.status.NodeConfigured && dataPlaneRunning(ui.status) &&
+		(ui.sites.result == nil || time.Since(ui.sites.at) > siteProbeMaxAge) {
 		ui.probeSites()
 	}
 	header := container.NewBorder(nil, nil, ui.sites.status, button("重新检测", widget.LowImportance, ui.probeSites))
@@ -185,6 +184,11 @@ func (ui *App) renderSiteProbe() {
 		return
 	case state.result == nil:
 		state.status.SetText("尚未检测；应用或切换通路后请点击「重新检测」")
+		return
+	case time.Since(state.at) > siteProbeMaxAge:
+		// Auto-probing is skipped while the data plane is stopped, so an old
+		// result must not keep looking current past the cache window.
+		state.status.SetText("检测结果已过期；点击「重新检测」刷新")
 		return
 	}
 	for i := range state.result.Sites {

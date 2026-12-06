@@ -6,13 +6,15 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/layout"
+	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 )
 
 func heading(text string) *widget.Label {
 	label := widget.NewLabel(text)
 	label.TextStyle = fyne.TextStyle{Bold: true}
-	label.Importance = widget.HighImportance
+	label.SizeName = theme.SizeNameHeadingText
 	return label
 }
 
@@ -21,6 +23,7 @@ func heading(text string) *widget.Label {
 func stateHeading(text string, state color.Color) *widget.Label {
 	label := widget.NewLabel(text)
 	label.TextStyle = fyne.TextStyle{Bold: true}
+	label.SizeName = theme.SizeNameSubHeadingText
 	switch state {
 	case colorAccent:
 		label.Importance = widget.SuccessImportance
@@ -35,6 +38,7 @@ func stateHeading(text string, state color.Color) *widget.Label {
 func subheading(text string) *widget.Label {
 	label := widget.NewLabel(text)
 	label.TextStyle = fyne.TextStyle{Bold: true}
+	label.SizeName = theme.SizeNameSubHeadingText
 	return label
 }
 
@@ -60,13 +64,6 @@ func wrappedBody(text string) *widget.Label {
 	return label
 }
 
-func mono(text string, size float32) *canvas.Text {
-	t := canvas.NewText(text, colorText)
-	t.TextSize = size
-	t.FontSource = cjkFont
-	return t
-}
-
 func chip(text, tone string) fyne.CanvasObject {
 	fill := color.NRGBA{R: 0x14, G: 0x1d, B: 0x25, A: 0xff}
 	foreground := colorMuted
@@ -87,16 +84,40 @@ func chip(text, tone string) fyne.CanvasObject {
 	rect := canvas.NewRectangle(fill)
 	rect.CornerRadius = 4
 	textObj := canvas.NewText(text, foreground)
-	textObj.TextSize = 11
+	textObj.TextSize = 12
 	textObj.TextStyle = fyne.TextStyle{Bold: true}
-	textObj.FontSource = cjkFont
-	return container.NewStack(rect, container.NewPadded(textObj))
+	textBox := container.New(layout.NewCustomPaddedLayout(5, 5, 10, 10), textObj)
+	return container.New(fixedHeightLayout{height: 28}, container.NewStack(rect, textBox))
 }
 
 func statusDot(color color.Color) fyne.CanvasObject {
 	dot := canvas.NewCircle(color)
-	dot.Resize(fyne.NewSize(8, 8))
-	return container.NewGridWrap(fyne.NewSize(12, 12), dot)
+	return container.NewCenter(container.NewGridWrap(fyne.NewSize(8, 8), dot))
+}
+
+// fixedHeightLayout centres its child at a fixed height inside the space the
+// parent allocates. HBox stretches children to the row height; this keeps
+// chips and status dots from becoming tall colour blocks.
+type fixedHeightLayout struct {
+	height float32
+}
+
+func (l fixedHeightLayout) MinSize(objects []fyne.CanvasObject) fyne.Size {
+	width := float32(0)
+	for _, object := range objects {
+		if min := object.MinSize(); min.Width > width {
+			width = min.Width
+		}
+	}
+	return fyne.NewSize(width, l.height)
+}
+
+func (l fixedHeightLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
+	y := (size.Height - l.height) / 2
+	for _, object := range objects {
+		object.Resize(fyne.NewSize(size.Width, l.height))
+		object.Move(fyne.NewPos(0, y))
+	}
 }
 
 func panel(title string, content fyne.CanvasObject) fyne.CanvasObject {
@@ -104,7 +125,6 @@ func panel(title string, content fyne.CanvasObject) fyne.CanvasObject {
 	if title != "" {
 		inner = container.NewVBox(
 			subheading(title),
-			widget.NewSeparator(),
 			content,
 		)
 	} else {
@@ -113,7 +133,7 @@ func panel(title string, content fyne.CanvasObject) fyne.CanvasObject {
 	bg := canvas.NewRectangle(colorPanel)
 	bg.StrokeColor = colorLineSoft
 	bg.StrokeWidth = 1
-	bg.CornerRadius = 10
+	bg.CornerRadius = 12
 	return container.NewStack(bg, container.NewPadded(inner))
 }
 
@@ -126,40 +146,171 @@ func panelAccent(content fyne.CanvasObject) fyne.CanvasObject {
 }
 
 func kv(pairs ...string) fyne.CanvasObject {
-	rows := container.NewVBox()
+	type row struct {
+		key, value *widget.Label
+	}
+	items := make([]row, 0, len(pairs)/2)
+	labelWidth := float32(0)
 	for i := 0; i+1 < len(pairs); i += 2 {
 		key := muted(pairs[i])
 		value := body(pairs[i+1])
-		rows.Add(container.NewBorder(nil, nil, key, nil, value))
+		value.Truncation = fyne.TextTruncateEllipsis
+		if width := key.MinSize().Width; width > labelWidth {
+			labelWidth = width
+		}
+		items = append(items, row{key: key, value: value})
+	}
+	rows := container.NewVBox()
+	for _, item := range items {
+		rows.Add(container.New(kvRowLayout{labelWidth: labelWidth}, item.key, item.value))
 	}
 	return rows
 }
 
-func dataTable(headers []string, rows [][]string) fyne.CanvasObject {
-	cols := len(headers)
-	if cols == 0 {
+// kvRowLayout keeps every key column in a group at one width so values line
+// up, unlike per-row Borders whose key width depended on each label.
+type kvRowLayout struct {
+	labelWidth float32
+}
+
+func (l kvRowLayout) MinSize(objects []fyne.CanvasObject) fyne.Size {
+	if len(objects) != 2 {
+		return fyne.NewSize(0, 0)
+	}
+	height := max(objects[0].MinSize().Height, objects[1].MinSize().Height)
+	return fyne.NewSize(l.labelWidth+theme.Padding()+objects[1].MinSize().Width, height)
+}
+
+func (l kvRowLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
+	if len(objects) != 2 {
+		return
+	}
+	objects[0].Resize(fyne.NewSize(l.labelWidth, size.Height))
+	objects[0].Move(fyne.NewPos(0, 0))
+	valueWidth := size.Width - l.labelWidth - theme.Padding()
+	if valueWidth < 0 {
+		valueWidth = 0
+	}
+	objects[1].Resize(fyne.NewSize(valueWidth, size.Height))
+	objects[1].Move(fyne.NewPos(l.labelWidth+theme.Padding(), 0))
+}
+
+// tableColumn describes a weighted, optionally right-aligned data column.
+type tableColumn struct {
+	title  string
+	weight float32
+	align  fyne.TextAlign
+}
+
+func weightedTable(columns []tableColumn, rows [][]string) fyne.CanvasObject {
+	if len(columns) == 0 {
 		return widget.NewLabel("")
 	}
-	headerCells := make([]fyne.CanvasObject, cols)
-	for i, header := range headers {
-		label := widget.NewLabel(header)
-		label.TextStyle = fyne.TextStyle{Bold: true}
-		label.Importance = widget.LowImportance
-		headerCells[i] = label
-	}
-	box := container.NewVBox(container.NewGridWithColumns(cols, headerCells...), widget.NewSeparator())
-	for _, row := range rows {
-		cells := make([]fyne.CanvasObject, cols)
-		for i := 0; i < cols; i++ {
-			value := ""
-			if i < len(row) {
-				value = row[i]
-			}
-			cells[i] = widget.NewLabel(value)
+	weights := make([]float32, len(columns))
+	for i, column := range columns {
+		weights[i] = column.weight
+		if weights[i] <= 0 {
+			weights[i] = 1
 		}
-		box.Add(container.NewGridWithColumns(cols, cells...))
+	}
+	build := func(values []string, header bool) fyne.CanvasObject {
+		cells := make([]fyne.CanvasObject, len(columns))
+		for i, column := range columns {
+			text := ""
+			if i < len(values) {
+				text = values[i]
+			}
+			label := widget.NewLabelWithStyle(text, column.align, fyne.TextStyle{Bold: header})
+			label.Truncation = fyne.TextTruncateEllipsis
+			if header {
+				label.Importance = widget.LowImportance
+				label.SizeName = theme.SizeNameCaptionText
+			}
+			cells[i] = label
+		}
+		return container.New(columnsLayout{weights: weights}, cells...)
+	}
+	titles := make([]string, len(columns))
+	for i, column := range columns {
+		titles[i] = column.title
+	}
+	box := container.NewVBox(build(titles, true), widget.NewSeparator())
+	for _, row := range rows {
+		box.Add(build(row, false))
 	}
 	return box
+}
+
+type columnsLayout struct {
+	weights []float32
+}
+
+func (l columnsLayout) MinSize(objects []fyne.CanvasObject) fyne.Size {
+	height := float32(0)
+	for _, object := range objects {
+		if min := object.MinSize(); min.Height > height {
+			height = min.Height
+		}
+	}
+	return fyne.NewSize(0, height)
+}
+
+func (l columnsLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
+	total := float32(0)
+	for _, weight := range l.weights {
+		total += weight
+	}
+	if total <= 0 {
+		total = 1
+	}
+	x := float32(0)
+	for i, object := range objects {
+		weight := float32(1)
+		if i < len(l.weights) {
+			weight = l.weights[i]
+		}
+		width := size.Width * weight / total
+		if i == len(objects)-1 {
+			width = size.Width - x
+		}
+		object.Resize(fyne.NewSize(width, size.Height))
+		object.Move(fyne.NewPos(x, 0))
+		x += width
+	}
+}
+
+// boundedWidthLayout caps a form's width while leaving it left-aligned. The
+// page min width is 800; a two-column cell is about 430, so 480 only bites on
+// wide windows where an 800px entry becomes hard to scan.
+type boundedWidthLayout struct {
+	maxWidth float32
+}
+
+func (l boundedWidthLayout) MinSize(objects []fyne.CanvasObject) fyne.Size {
+	if len(objects) == 0 {
+		return fyne.Size{}
+	}
+	min := objects[0].MinSize()
+	if l.maxWidth > 0 && min.Width > l.maxWidth {
+		min.Width = l.maxWidth
+	}
+	return min
+}
+
+func (l boundedWidthLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
+	if len(objects) == 0 {
+		return
+	}
+	width := size.Width
+	if l.maxWidth > 0 && width > l.maxWidth {
+		width = l.maxWidth
+	}
+	objects[0].Resize(fyne.NewSize(width, objects[0].MinSize().Height))
+	objects[0].Move(fyne.NewPos(0, 0))
+}
+
+func bounded(maxWidth float32, object fyne.CanvasObject) fyne.CanvasObject {
+	return container.New(boundedWidthLayout{maxWidth: maxWidth}, object)
 }
 
 func field(label string, object fyne.CanvasObject) fyne.CanvasObject {

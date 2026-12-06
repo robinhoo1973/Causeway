@@ -7,6 +7,7 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/robinhoo1973/causeway/internal/core"
@@ -21,32 +22,29 @@ func (ui *App) pageBridge() fyne.CanvasObject {
 	}
 	policyBox := container.NewVBox()
 	modeButtons := map[core.NetworkMode]*widget.Button{}
+	staged := map[core.NetworkMode]bool{}
+	var stash func()
 
 	var renderPolicy func()
 	renderPolicy = func() {
 		mode := selected
-		policy := bridge.Policies[mode]
-		if policy.Mode == "" {
-			policy = core.DefaultBridgeConfig().Policies[mode]
-		}
+		policy := bridge.Policy(mode)
 		exit := widget.NewSelect(exitLabels(), nil)
 		exit.SetSelected(exitLabel(policy.Exit))
 		dns := widget.NewSelect(dnsLabels(), nil)
 		dns.SetSelected(dnsLabel(policy.DNS))
 		unmatched := widget.NewSelect(exitLabels(), nil)
 		unmatched.SetSelected(exitLabel(policy.Unmatched))
-		portal := checkbox("门户认证", policy.Portal)
-		pause := checkbox("认证前暂停 DNS 接管", policy.PauseDNSBeforeAuth)
-		noCompany := checkbox("禁止回退公司代理", policy.BlockCompanyFallback)
-		autoTrust := checkbox("自动信任", policy.AutoTrust)
-		allowOverride := checkbox("允许覆盖默认策略", policy.AllowOverride)
+		portal := checkbox("门户认证（尚未生效）", policy.Portal)
+		pause := checkbox("认证前暂停 DNS 接管（尚未生效）", policy.PauseDNSBeforeAuth)
+		noCompany := checkbox("禁止回退公司代理（尚未生效）", policy.BlockCompanyFallback)
+		autoTrust := checkbox("自动信任（尚未生效）", policy.AutoTrust)
+		allowOverride := checkbox("允许覆盖默认策略（尚未生效）", policy.AllowOverride)
 		portalDomains := widget.NewEntry()
 		portalDomains.SetText(strings.Join(policy.PortalDomains, ", "))
 		fallback := widget.NewSelect(exitLabels(), nil)
 		fallback.SetSelected(exitLabel(policy.Fallback))
-		save := button("保存模式策略", widget.HighImportance, nil)
-		save.OnTapped = func() {
-			next := cloneBridge(ui.status.Bridge)
+		collect := func() core.BridgePolicy {
 			edited := policy
 			edited.Mode = mode
 			edited.Exit = parseExit(exit.Selected)
@@ -59,7 +57,33 @@ func (ui *App) pageBridge() fyne.CanvasObject {
 			edited.AllowOverride = allowOverride.Checked
 			edited.PortalDomains = splitComma(portalDomains.Text)
 			edited.Fallback = parseExit(fallback.Selected)
-			next.Policies[mode] = edited
+			return edited
+		}
+		ui.watch("bridge.policy", exit, dns, unmatched, fallback, portal, pause, noCompany, autoTrust, allowOverride, portalDomains)
+		// Staging edits in bridge keeps them when the user switches modes;
+		// saving any mode persists every staged mode in one write.
+		stash = func() {
+			bridge.Policies[mode] = collect()
+			staged[mode] = true
+		}
+		save := button("保存模式策略", widget.HighImportance, nil)
+		save.OnTapped = func() {
+			stash()
+			// Start from the latest status so data this page does not edit
+			// (Trusted, unvisited modes) is not rolled back, then overlay
+			// every policy staged from this page.
+			next := cloneBridge(ui.status.Bridge)
+			if len(next.Policies) == 0 {
+				// The latest status has no policies (backend error page);
+				// fall back to the page snapshot instead of writing an
+				// empty bridge config.
+				next = cloneBridge(bridge)
+			}
+			for stagedMode := range staged {
+				policy := bridge.Policies[stagedMode]
+				policy.PortalDomains = append([]string(nil), policy.PortalDomains...)
+				next.Policies[stagedMode] = policy
+			}
 			ui.background(save, func() func() {
 				err := ui.svc.SaveBridge(next)
 				return func() {
@@ -67,22 +91,24 @@ func (ui *App) pageBridge() fyne.CanvasObject {
 						ui.err("保存模式策略失败", err)
 						return
 					}
-					ui.info("已保存", mode.Label()+"策略已写入配置；点击「应用变更」后生效。")
+					ui.clearDirty("bridge.policy")
+					ui.info("已保存", mode.Label()+"及本页已暂存的模式策略已写入配置；点击「应用变更」后生效。")
 					ui.refresh()
 				}
 			})
 		}
 		content := container.NewVBox(
 			subheading(mode.Label()+"策略"),
-			widget.NewForm(
+			bounded(480, widget.NewForm(
 				widget.NewFormItem("出口策略", exit),
 				widget.NewFormItem("DNS 策略", dns),
-				widget.NewFormItem("未命中流量", unmatched),
-				widget.NewFormItem("回退策略", fallback),
-			),
+				widget.NewFormItem("未命中流量（尚未生效）", unmatched),
+				widget.NewFormItem("回退策略（尚未生效）", fallback),
+			)),
 			portal, pause, noCompany, autoTrust, allowOverride,
 			field("门户域名放行", portalDomains),
-			save,
+			container.NewHBox(save, ui.applyButton("应用变更", widget.MediumImportance)),
+			wrappedMuted("标注「尚未生效」的选项会保存到配置，但当前运行配置还不使用它们；已信任网络也尚未被检测器读取。"),
 		)
 		policyBox.Objects = []fyne.CanvasObject{panel("模式策略", content)}
 		policyBox.Refresh()
@@ -90,6 +116,9 @@ func (ui *App) pageBridge() fyne.CanvasObject {
 	for _, mode := range core.NetworkModes {
 		mode := mode
 		btn := button(mode.Label(), widget.LowImportance, func() {
+			if stash != nil {
+				stash()
+			}
 			selected = mode
 			ui.bridgeMode = mode
 			for key, item := range modeButtons {
@@ -129,6 +158,7 @@ func (ui *App) pageBridge() fyne.CanvasObject {
 	upMode.SetSelected(firstNonEmpty(upstream.Mode, "auto"))
 	upType := widget.NewSelect([]string{"http", "socks5"}, nil)
 	upType.SetSelected(firstNonEmpty(upstream.Type, "http"))
+	ui.watch("bridge.upstream", host, port, probe, upMode, upType)
 	probeBtn := button("测试代理", widget.MediumImportance, nil)
 	probeBtn.OnTapped = func() {
 		ui.background(probeBtn, func() func() {
@@ -166,19 +196,20 @@ func (ui *App) pageBridge() fyne.CanvasObject {
 					ui.err("保存出口失败", err)
 					return
 				}
+				ui.clearDirty("bridge.upstream")
 				ui.info("已保存", "上游出口已写入配置；点击「应用变更」后生效。")
 				ui.refresh()
 			}
 		})
 	}
 	upstreamPanel := panel("公司代理 / 上游出口", container.NewVBox(
-		widget.NewForm(
+		bounded(480, widget.NewForm(
 			widget.NewFormItem("出口模式", upMode),
 			widget.NewFormItem("代理地址", host),
 			widget.NewFormItem("代理端口", port),
 			widget.NewFormItem("协议", upType),
-			widget.NewFormItem("探测 URL", probe),
-		),
+			widget.NewFormItem("探测 URL（当前仅保存）", probe),
+		)),
 		container.NewHBox(probeBtn, saveUpstream),
 		wrappedMuted("当网络模式的出口策略为「公司代理」时，节点经此上游出站；auto 与 always 当前行为相同，direct 表示不使用上游。本地端口 2080 不在这里设置。"),
 	))
@@ -195,7 +226,7 @@ func (ui *App) pageBridge() fyne.CanvasObject {
 	trustButton := func(mode core.NetworkMode) *widget.Button {
 		btn := button("信任当前为"+mode.Label(), widget.MediumImportance, nil)
 		btn.OnTapped = func() {
-			ui.confirm("信任当前网络", "把当前网络指纹记为「"+mode.Label()+"」。之后回到此网络时会自动应用"+mode.Label()+"策略（出口："+exitLabel(activeBridgePolicy(bridge, mode).Exit)+"）。确定继续？", "信任", func() {
+			ui.confirm("信任当前网络", "把当前网络指纹记为「"+mode.Label()+"」并保存（出口："+exitLabel(ui.status.Bridge.Policy(mode).Exit)+"）。当前版本不会据此自动切换模式：检测器尚未读取信任列表。确定继续？", "信任", func() {
 				ui.background(btn, func() func() {
 					err := ui.svc.TrustNetwork(mode)
 					return func() {
@@ -210,7 +241,8 @@ func (ui *App) pageBridge() fyne.CanvasObject {
 		return btn
 	}
 	trustedPanel := panel("已信任网络", container.NewVBox(
-		dataTable([]string{"模式", "指纹"}, trustedRows),
+		weightedTable([]tableColumn{{title: "模式", weight: 1}, {title: "指纹", weight: 3}}, trustedRows),
+		wrappedMuted("信任列表当前只保存，不参与网络检测；检测器尚未读取它。"),
 		container.NewHBox(trustButton(core.NetworkHome), trustButton(core.NetworkHotel)),
 	))
 	reconcile := button("重新探测", widget.MediumImportance, nil)
@@ -228,7 +260,7 @@ func (ui *App) pageBridge() fyne.CanvasObject {
 			}
 		})
 	}
-	return container.NewVBox(
+	return container.New(layout.NewCustomPaddedVBoxLayout(16),
 		panel("网络模式", container.NewVBox(
 			modeCards,
 			container.NewHBox(reconcile, muted("点击模式按钮编辑该模式策略；当前网络由指纹分类决定。")),
@@ -237,14 +269,6 @@ func (ui *App) pageBridge() fyne.CanvasObject {
 		upstreamPanel,
 		trustedPanel,
 	)
-}
-
-func activeBridgePolicy(bridge core.BridgeConfig, mode core.NetworkMode) core.BridgePolicy {
-	policy := bridge.Policies[mode]
-	if policy.Mode == "" {
-		policy = core.DefaultBridgeConfig().Policies[mode]
-	}
-	return policy
 }
 
 // cloneBridge copies the maps so edits never write into ui.status (and never

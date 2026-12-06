@@ -18,6 +18,17 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 
+## Causeway Sans SC Bold
+
+`internal/gui/assets/CausewaySansSC-Bold.otf`
+
+A GB2312 + Latin subset of Noto Sans CJK SC Bold, renamed for packaging.
+Copyright (C) 2014-2021 Adobe (https://www.adobe.com/), from
+https://github.com/notofonts/noto-cjk.
+
+Licensed under the SIL Open Font License, Version 1.1. The full text is in
+`internal/gui/assets/LICENSE-CausewaySans.txt`.
+
 ## sing-box
 
 Causeway embeds sing-box v1.14.6 as a Go library and links it into the

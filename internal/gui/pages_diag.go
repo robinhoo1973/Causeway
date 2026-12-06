@@ -5,6 +5,7 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/widget"
 )
 
@@ -24,10 +25,11 @@ func (ui *App) pageDiagnostics() fyne.CanvasObject {
 		}
 		rows = append(rows, []string{service.Name, state, service.Enabled})
 	}
-	servicesPanel := panel("系统服务", dataTable([]string{"对象", "状态", "开机启动"}, rows))
-	logText := widget.NewLabel("正在读取 causeway.service 日志…")
+	servicesPanel := panel("系统服务", weightedTable([]tableColumn{{title: "对象", weight: 1.4}, {title: "状态", weight: 0.8}, {title: "开机启动", weight: 0.8}}, rows))
+	logText := widget.NewLabelWithStyle("正在读取 causeway.service 日志…", fyne.TextAlignLeading, fyne.TextStyle{Monospace: true})
 	logText.Wrapping = fyne.TextWrapWord
 	logText.Importance = widget.LowImportance
+	logText.Selectable = true
 	logScroll := container.NewVScroll(logText)
 	logScroll.SetMinSize(fyne.NewSize(720, 220))
 	logPanel := panel("运行日志", container.NewVBox(
@@ -66,11 +68,11 @@ func (ui *App) pageDiagnostics() fyne.CanvasObject {
 	}
 	actions := container.NewHBox(
 		restart,
-		button("导出诊断", widget.MediumImportance, func() {
+		button("查看诊断摘要", widget.MediumImportance, func() {
 			ui.showOutput("诊断摘要", "config: "+status.ConfigPath+"\nruntime: "+status.RuntimePath+"\nengine: "+status.Engine+"\nsources: "+strconv.Itoa(status.Sources.Ready())+"/"+strconv.Itoa(status.Sources.Total()))
 		}),
 	)
-	return container.NewVBox(
+	return container.New(layout.NewCustomPaddedVBoxLayout(16),
 		servicesPanel,
 		actions,
 		logPanel,

@@ -7,6 +7,7 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/robinhoo1973/causeway/internal/core"
@@ -39,34 +40,62 @@ func (ui *App) pageRules() fyne.CanvasObject {
 		container.NewTabItem("规则数据源", ui.rulesSourcesTab()),
 		container.NewTabItem("配置检查", ui.rulesCheckTab()),
 	)
-	tabs.SetTabLocation(container.TabLocationTop)
 	modeCards := container.NewGridWithColumns(5)
+	modeButtons := make(map[core.SplitMode]*widget.Button, len(core.SplitModes))
 	for _, mode := range core.SplitModes {
 		mode := mode
 		btn := button(mode.Label(), widget.MediumImportance, nil)
 		btn.OnTapped = func() {
-			next := cloneSplit(ui.status.Split)
-			next.Mode = mode
 			ui.background(btn, func() func() {
-				err := ui.svc.SaveSplit(next)
+				// SetSplitMode writes only the mode, so a mere mode switch
+				// cannot write back a stale copy of the policy lists.
+				err := ui.svc.SetSplitMode(mode)
 				return func() {
 					if err != nil {
 						ui.err("保存模式失败", err)
 						return
 					}
-					ui.refresh()
+					if ui.current != "rules" {
+						// The user left the rules page while the save was
+						// in flight; do not latch page-local state on
+						// whatever page is shown now.
+						ui.refresh()
+						return
+					}
+					// Update in place instead of refreshing the page: a
+					// rebuild would discard unsaved text in the policy tab.
+					ui.holdPage = true
+					savedMode := mode
+					ui.localSplitMode = &savedMode
+					ui.status.Split.Mode = mode
+					if mode != split.Mode {
+						ui.markPending("split")
+					}
+					ui.refreshChrome()
+					for key, item := range modeButtons {
+						if key == mode {
+							item.Importance = widget.HighImportance
+						} else {
+							item.Importance = widget.MediumImportance
+						}
+						item.Refresh()
+					}
+					if len(tabs.Items) > 0 {
+						tabs.SetContent(0, ui.rulesFlowTab(mode))
+					}
 				}
 			})
 		}
 		if mode == split.Mode {
 			btn.Importance = widget.HighImportance
 		}
+		modeButtons[mode] = btn
 		modeCards.Add(panel("", container.NewVBox(
 			btn,
 			wrappedMuted(modeCardDescription(mode)),
 		)))
 	}
-	return container.NewVBox(
+	return container.New(layout.NewCustomPaddedVBoxLayout(16),
 		panel("分流模式", container.NewVBox(
 			modeCards,
 			wrappedMuted("点击模式会立即保存；点击「应用变更」后数据面才使用新模式。"),
@@ -110,7 +139,7 @@ func (ui *App) rulesFlowTab(mode core.SplitMode) fyne.CanvasObject {
 		data = append(data, []string{item.action, item.name, item.detail, item.target})
 	}
 	return container.NewVBox(
-		panel("执行流程 · "+mode.Label(), dataTable([]string{"动作", "名称", "说明", "状态"}, data)),
+		panel("执行流程 · "+mode.Label(), weightedTable([]tableColumn{{title: "动作", weight: 1}, {title: "名称", weight: 1.5}, {title: "说明", weight: 3}, {title: "状态", weight: 1}}, data)),
 		wrappedMuted("顺序自上而下，首个命中生效；规则集未就绪时对应行不参与匹配。拦截由数据面执行 DROP。"),
 	)
 }
@@ -142,6 +171,9 @@ func (ui *App) rulesPolicyTab(policy core.UserPolicy) fyne.CanvasObject {
 			field("IP / CIDR（每行一项）", ips),
 		)))
 	}
+	for _, ed := range editors {
+		ui.watch("rules.policy", ed.domains, ed.ips)
+	}
 	save := button("保存用户策略", widget.HighImportance, nil)
 	save.OnTapped = func() {
 		split := cloneSplit(ui.status.Split)
@@ -156,6 +188,7 @@ func (ui *App) rulesPolicyTab(policy core.UserPolicy) fyne.CanvasObject {
 					ui.err("保存策略失败", err)
 					return
 				}
+				ui.clearDirty("rules.policy")
 				ui.info("已保存", "用户策略已写入配置；点击「应用变更」后生效。")
 				ui.refresh()
 			}
@@ -165,7 +198,7 @@ func (ui *App) rulesPolicyTab(policy core.UserPolicy) fyne.CanvasObject {
 		panel("动作组编辑", container.NewVBox(
 			wrappedMuted("同一规则只属于一个动作组；旧版强制清单归入代理，绕过清单归入直连。"),
 			sections,
-			save,
+			container.NewHBox(save),
 		)),
 	)
 }
@@ -186,7 +219,7 @@ func (ui *App) rulesSourcesTab() fyne.CanvasObject {
 	ready := muted(strconv.Itoa(sources.Ready()) + "/" + strconv.Itoa(sources.Total()) + " 就绪")
 	update := button("更新全部", widget.HighImportance, nil)
 	ui.sourcesUpdate.button = update
-	ui.sourcesUpdate.progress = container.NewGridWrap(fyne.NewSize(160, 18), widget.NewProgressBarInfinite())
+	ui.sourcesUpdate.progress = container.NewGridWrap(fyne.NewSize(160, 8), widget.NewProgressBarInfinite())
 	ui.sourcesUpdate.status = wrappedMuted("")
 	ui.renderSourcesUpdate()
 	update.OnTapped = func() {
@@ -211,23 +244,21 @@ func (ui *App) rulesSourcesTab() fyne.CanvasObject {
 	updateTime := entry(firstNonEmpty(sources.UpdateTime, "04:00"))
 	autoUpdate := checkbox("自动更新（定时任务尚未实现）", sources.Auto)
 	autoUpdate.Disable()
+	var collectSources func() core.SourceConfig
 	saveSchedule := button("保存更新计划", widget.MediumImportance, nil)
 	saveSchedule.OnTapped = func() {
-		next := cloneSources(ui.status.Sources)
-		next.UpdateTime = strings.TrimSpace(updateTime.Text)
-		next.Auto = autoUpdate.Checked
-		ui.saveSources(saveSchedule, next, "数据源更新计划已写入。")
+		ui.saveSources(saveSchedule, collectSources(), "数据源更新计划已写入。")
 	}
 	statusPanel := panel("下载状态", container.NewVBox(
 		container.NewHBox(update, ui.sourcesUpdate.progress, ready),
 		ui.sourcesUpdate.status,
-		dataTable([]string{"类别", "数据源", "格式", "条目", "大小", "状态"}, rows),
+		weightedTable([]tableColumn{{title: "类别", weight: 1}, {title: "数据源", weight: 2.4}, {title: "格式", weight: 0.8}, {title: "条目", weight: 0.8, align: fyne.TextAlignTrailing}, {title: "大小", weight: 0.9, align: fyne.TextAlignTrailing}, {title: "状态", weight: 0.9}}, rows),
 		widget.NewSeparator(),
 		container.NewGridWithColumns(2,
 			field("更新时间", updateTime),
 			autoUpdate,
 		),
-		saveSchedule,
+		container.NewHBox(saveSchedule),
 	))
 
 	editorsBox := container.NewVBox()
@@ -247,14 +278,27 @@ func (ui *App) rulesSourcesTab() fyne.CanvasObject {
 		editorsBox.Add(panel(source.Name, container.NewVBox(row, muted(source.Format))))
 		editors = append(editors, sourceEditor{index: i, url: urlEntry, on: check})
 	}
-	save := button("保存数据源", widget.HighImportance, nil)
-	save.OnTapped = func() {
+	// Every save on this page collects the current editors first; using the
+	// page-open copy would silently drop URL/enable edits.
+	ui.watch("rules.sources", updateTime, autoUpdate)
+	for _, ed := range editors {
+		ui.watch("rules.sources", ed.url, ed.on)
+	}
+	collectSources = func() core.SourceConfig {
 		next := cloneSources(sources)
 		for _, ed := range editors {
 			next.Sources[ed.index].URL = strings.TrimSpace(ed.url.Text)
 			next.Sources[ed.index].Enabled = ed.on.Checked
 		}
-		ui.saveSources(save, next, "数据源配置已保存。")
+		// The schedule fields live in the other tab; collect them too so
+		// saving sources does not write the page-open schedule back.
+		next.UpdateTime = strings.TrimSpace(updateTime.Text)
+		next.Auto = autoUpdate.Checked
+		return next
+	}
+	save := button("保存数据源", widget.HighImportance, nil)
+	save.OnTapped = func() {
+		ui.saveSources(save, collectSources(), "数据源配置已保存。")
 	}
 	addURL := widget.NewEntry()
 	addURL.SetPlaceHolder("https://example.com/rules.txt")
@@ -271,7 +315,7 @@ func (ui *App) rulesSourcesTab() fyne.CanvasObject {
 			ui.err("添加失败", fmt.Errorf("必须是 HTTPS URL"))
 			return
 		}
-		next := cloneSources(sources)
+		next := collectSources()
 		for _, item := range core.SourceCategories {
 			if item.Label() == category.Selected {
 				next.Sources = append(next.Sources, core.Source{
@@ -284,11 +328,11 @@ func (ui *App) rulesSourcesTab() fyne.CanvasObject {
 	}
 	configPanel := panel("源配置", container.NewVBox(
 		editorsBox,
-		save,
+		container.NewHBox(save),
 		widget.NewSeparator(),
 		field("类别", category),
 		field("自定义 URL", addURL),
-		add,
+		container.NewHBox(add),
 	))
 	return ui.tabs("rules.sources",
 		container.NewTabItem("下载状态", statusPanel),
@@ -333,6 +377,7 @@ func (ui *App) saveSources(btn *widget.Button, sources core.SourceConfig, messag
 				ui.err("保存数据源失败", err)
 				return
 			}
+			ui.clearDirty("rules.sources")
 			ui.info("已保存", message)
 			ui.refresh()
 		}

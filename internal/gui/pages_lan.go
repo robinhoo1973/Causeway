@@ -7,6 +7,7 @@ import (
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/robinhoo1973/causeway/internal/core"
@@ -64,13 +65,14 @@ func (ui *App) pageLAN() fyne.CanvasObject {
 	allowProxy := widget.NewCheck("允许 LAN 访问本地代理端口 2080（不建议）", nil)
 	allowProxy.SetChecked(saved.AllowProxyPort)
 
-	form := widget.NewForm(
+	ui.watch("lan", enabled, interfaces, cidrs, nat, failMode, dnsEndpoint, allowProxy)
+	form := bounded(480, widget.NewForm(
 		widget.NewFormItem("LAN 接口", interfaces),
 		widget.NewFormItem("LAN CIDR", cidrs),
 		widget.NewFormItem("NAT 模式", nat),
 		widget.NewFormItem("失败模式", failMode),
 		widget.NewFormItem("DNS endpoint", dnsEndpoint),
-	)
+	))
 	collect := func() core.LANGatewayConfig {
 		next := saved
 		next.Enabled = enabled.Checked
@@ -84,7 +86,6 @@ func (ui *App) pageLAN() fyne.CanvasObject {
 			}
 		}
 		next.CIDRs = splitCSV(cidrs.Text)
-		next.BypassCIDRs = append([]string(nil), saved.BypassCIDRs...)
 		next.NAT = nat.Selected
 		next.FailMode = failMode.Selected
 		next.DNS.Endpoint = strings.TrimSpace(dnsEndpoint.Text)
@@ -106,18 +107,21 @@ func (ui *App) pageLAN() fyne.CanvasObject {
 				}
 				if !next.Enabled {
 					return func() {
+						ui.clearDirty("lan")
 						ui.info("LAN 网关", "LAN 网关已关闭，转发规则已清理，LAN 客户端恢复直连。")
 						ui.refresh()
 					}
 				}
 				if !apply {
 					return func() {
+						ui.clearDirty("lan")
 						ui.info("LAN 网关", "配置已保存；点击「保存并应用」后生效。")
 						ui.refresh()
 					}
 				}
 				result, err := ui.svc.Apply()
 				return func() {
+					ui.clearDirty("lan")
 					ui.invalidatePathResults()
 					ui.refresh()
 					if err != nil {
@@ -130,7 +134,7 @@ func (ui *App) pageLAN() fyne.CanvasObject {
 		}
 		switch {
 		case next.Enabled && !saved.Enabled:
-			ui.confirm("启用 LAN 网关", "启用后 "+strings.Join(next.Interfaces, ", ")+" 上 "+strings.Join(next.CIDRs, ", ")+" 的客户端流量会经 Causeway 的节点与分流转发。确定启用？", "启用", run)
+			ui.confirmNormal("启用 LAN 网关", "启用后 "+strings.Join(next.Interfaces, ", ")+" 上 "+strings.Join(next.CIDRs, ", ")+" 的客户端流量会经 Causeway 的节点与分流转发。确定启用？", "启用", run)
 		case !next.Enabled && saved.Enabled:
 			ui.confirm("关闭 LAN 网关", "关闭后会立即清理转发规则，LAN 客户端恢复直连。确定关闭？", "关闭", run)
 		default:
@@ -154,8 +158,8 @@ func (ui *App) pageLAN() fyne.CanvasObject {
 		statusRows = append(statusRows, []string{"错误", status.LastError})
 	}
 	statusPanel := panel("LAN 网关状态", container.NewVBox(
-		container.NewHBox(statusDot(healthColor), stateHeading(healthyState, healthColor), chip(firstNonEmpty(saved.FailMode, "open"), "mixed")),
-		dataTable([]string{"字段", "值"}, statusRows),
+		container.NewHBox(statusDot(healthColor), stateHeading(healthyState, healthColor), chip("fail-"+firstNonEmpty(saved.FailMode, "open"), "mixed")),
+		weightedTable([]tableColumn{{title: "字段", weight: 1}, {title: "值", weight: 2}}, statusRows),
 	))
 	formItems := []fyne.CanvasObject{
 		body("让 br-lan 等 LAN 接口的客户端透明使用 Causeway 的节点与分流。需要先启用 DNS 接管（TUN）。"),
@@ -171,7 +175,7 @@ func (ui *App) pageLAN() fyne.CanvasObject {
 		muted("只列出有 IPv4、不是默认路由出口、非 TUN/VPN 的接口。"),
 		wrappedMuted("默认 fail-open：Causeway 停止时自动清理规则，LAN 回直连。NAT external 依赖宿主已有 masquerade。"),
 	)
-	return container.NewVBox(
+	return container.New(layout.NewCustomPaddedVBoxLayout(16),
 		statusPanel,
 		panel("LAN 网关配置", container.NewVBox(formItems...)),
 		panel("DNS 集成", container.NewVBox(
