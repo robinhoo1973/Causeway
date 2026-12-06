@@ -74,13 +74,22 @@ func (ui *App) pageLAN() fyne.CanvasObject {
 		widget.NewFormItem("DNS endpoint", dnsEndpoint),
 	))
 	collect := func() core.LANGatewayConfig {
-		next := saved
+		// Rebase hidden fields on the latest saved config: another editor may
+		// have changed bypass CIDRs, DNS mode/port or IPv6 while this page
+		// was open, and those fields are not represented by widgets here.
+		next := ui.status.LANGatewayConfig
+		if next.NAT == "" && len(next.CIDRs) == 0 && len(next.Interfaces) == 0 {
+			wasEnabled := next.Enabled
+			next = core.DefaultLANGatewayConfig(ui.status.DNS)
+			next.Enabled = wasEnabled
+		}
+		previousInterfaces := append([]string(nil), next.Interfaces...)
 		next.Enabled = enabled.Checked
 		next.Interfaces = nil
 		if interfaces.Selected != "" {
 			next.Interfaces = append(next.Interfaces, interfaces.Selected)
 		}
-		for _, name := range saved.Interfaces {
+		for _, name := range previousInterfaces {
 			if name != currentInterface && name != interfaces.Selected {
 				next.Interfaces = append(next.Interfaces, name)
 			}
@@ -101,27 +110,28 @@ func (ui *App) pageLAN() fyne.CanvasObject {
 	save := func(btn *widget.Button, apply bool) {
 		next := collect()
 		run := func() {
+			lanRev := ui.dirtyRevision("lan")
 			ui.background(btn, func() func() {
 				if err := ui.svc.SaveLANGateway(next); err != nil {
 					return func() { ui.err("保存 LAN 网关失败", err) }
 				}
 				if !next.Enabled {
 					return func() {
-						ui.clearDirty("lan")
+						ui.clearDirtyIf("lan", lanRev)
 						ui.info("LAN 网关", "LAN 网关已关闭，转发规则已清理，LAN 客户端恢复直连。")
 						ui.refresh()
 					}
 				}
 				if !apply {
 					return func() {
-						ui.clearDirty("lan")
+						ui.clearDirtyIf("lan", lanRev)
 						ui.info("LAN 网关", "配置已保存；点击「保存并应用」后生效。")
 						ui.refresh()
 					}
 				}
 				result, err := ui.svc.Apply()
 				return func() {
-					ui.clearDirty("lan")
+					ui.clearDirtyIf("lan", lanRev)
 					ui.invalidatePathResults()
 					ui.refresh()
 					if err != nil {

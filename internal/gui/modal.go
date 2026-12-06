@@ -2,13 +2,24 @@ package gui
 
 import (
 	"image/color"
+	"strings"
+	"unicode"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/driver/desktop"
+	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
+)
+
+const (
+	dialogWidth       = 520
+	dialogBodyMax     = 340
+	dialogMinWidth    = 420
+	dialogMinHeight   = 140
+	dialogBodyPadding = 24
 )
 
 // modalActions lets the window-level key handler dismiss or confirm a custom
@@ -160,39 +171,55 @@ func (ui *App) confirmNormal(title, message, action string, run func()) {
 
 func (ui *App) showConfirmDialog(title, message, action string, danger, defaultConfirm bool, run func()) {
 	if ui.modal != nil {
-		pendingDialogs = append(pendingDialogs, func() {
+		ui.pendingDialogs = append(ui.pendingDialogs, func() {
 			ui.showConfirmDialog(title, message, action, danger, defaultConfirm, run)
 		})
 		return
 	}
 	ui.pauseGuide()
 	previous := ui.win.Canvas().Focused()
+	closing := false
+	var removeKeys func()
 	closeWith := func(ok bool) {
 		if ui.modal == nil {
 			return
 		}
 		ui.modal = nil
-		dialogWindow.Hide()
-		ui.restoreFocus(previous)
-		ui.resumeGuide()
+		removeKeys()
+		closing = true
+		ui.dialogWindow.Hide()
+		closing = false
 		if ok && run != nil {
 			run()
 		}
-		ui.flushPendingDialog()
+		if ui.modal == nil {
+			ui.restoreFocus(previous)
+			ui.resumeGuide()
+			ui.flushPendingDialog()
+		}
 	}
 	cancel := newModalButton("取消", false, false, func() { closeWith(false) }, func() { closeWith(false) })
 	confirm := newModalButton(action, true, danger, func() { closeWith(true) }, func() { closeWith(false) })
 
-	msg := widget.NewLabel(message)
-	msg.Wrapping = fyne.TextWrapWord
-	msg.Resize(fyne.NewSize(480, 1))
-	content := container.NewVBox(msg, container.NewHBox(cancel, confirm))
+	content := container.NewVBox(dialogMessage(message), container.NewHBox(cancel, confirm))
 	d := dialog.NewCustomWithoutButtons(title, content, ui.win)
-	dialogWindow = d
+	ui.dialogWindow = d
+	removeKeys = ui.bindDialogKeys(func() { closeWith(false) }, func() {
+		if defaultConfirm {
+			closeWith(true)
+		} else {
+			closeWith(false)
+		}
+	})
 	d.SetOnClosed(func() {
+		if closing {
+			return
+		}
 		ui.modal = nil
+		removeKeys()
 		ui.restoreFocus(previous)
 		ui.resumeGuide()
+		ui.flushPendingDialog()
 	})
 	ui.modal = &modalActions{
 		dismiss: func() { closeWith(false) },
@@ -206,6 +233,7 @@ func (ui *App) showConfirmDialog(title, message, action string, danger, defaultC
 		},
 	}
 	d.Show()
+	ui.fitDialog(d, content)
 	if defaultConfirm {
 		ui.win.Canvas().Focus(confirm)
 	} else {
@@ -216,35 +244,44 @@ func (ui *App) showConfirmDialog(title, message, action string, danger, defaultC
 // notice shows an informational dialog with one keyboard-complete button.
 func (ui *App) notice(title, message string) {
 	if ui.modal != nil {
-		pendingDialogs = append(pendingDialogs, func() { ui.notice(title, message) })
+		ui.pendingDialogs = append(ui.pendingDialogs, func() { ui.notice(title, message) })
 		return
 	}
 	ui.pauseGuide()
 	previous := ui.win.Canvas().Focused()
+	closing := false
+	var removeKeys func()
 	closeWith := func() {
 		if ui.modal == nil {
 			return
 		}
 		ui.modal = nil
-		dialogWindow.Hide()
+		removeKeys()
+		closing = true
+		ui.dialogWindow.Hide()
+		closing = false
 		ui.restoreFocus(previous)
 		ui.resumeGuide()
 		ui.flushPendingDialog()
 	}
 	closeBtn := newModalButton("关闭", true, false, closeWith, closeWith)
-	msg := widget.NewLabel(message)
-	msg.Wrapping = fyne.TextWrapWord
-	msg.Resize(fyne.NewSize(480, 1))
-	content := container.NewVBox(msg, container.NewHBox(closeBtn))
+	content := container.NewVBox(dialogMessage(message), container.NewHBox(closeBtn))
 	d := dialog.NewCustomWithoutButtons(title, content, ui.win)
-	dialogWindow = d
+	ui.dialogWindow = d
+	removeKeys = ui.bindDialogKeys(closeWith, closeWith)
 	d.SetOnClosed(func() {
+		if closing {
+			return
+		}
 		ui.modal = nil
+		removeKeys()
 		ui.restoreFocus(previous)
 		ui.resumeGuide()
+		ui.flushPendingDialog()
 	})
 	ui.modal = &modalActions{dismiss: closeWith, confirm: closeWith, enter: closeWith}
 	d.Show()
+	ui.fitDialog(d, content)
 	ui.win.Canvas().Focus(closeBtn)
 }
 
@@ -252,50 +289,151 @@ func (ui *App) notice(title, message string) {
 // complete close button.
 func (ui *App) showContent(title string, content fyne.CanvasObject) {
 	if ui.modal != nil {
-		pendingDialogs = append(pendingDialogs, func() { ui.showContent(title, content) })
+		ui.pendingDialogs = append(ui.pendingDialogs, func() { ui.showContent(title, content) })
 		return
 	}
 	ui.pauseGuide()
 	previous := ui.win.Canvas().Focused()
+	closing := false
+	var removeKeys func()
 	closeWith := func() {
 		if ui.modal == nil {
 			return
 		}
 		ui.modal = nil
-		dialogWindow.Hide()
+		removeKeys()
+		closing = true
+		ui.dialogWindow.Hide()
+		closing = false
 		ui.restoreFocus(previous)
+		ui.resumeGuide()
 		ui.flushPendingDialog()
 	}
 	closeBtn := newModalButton("关闭", true, false, closeWith, closeWith)
 	body := container.NewBorder(nil, container.NewHBox(closeBtn), nil, nil, content)
 	d := dialog.NewCustomWithoutButtons(title, body, ui.win)
-	dialogWindow = d
+	ui.dialogWindow = d
+	removeKeys = ui.bindDialogKeys(closeWith, closeWith)
 	d.SetOnClosed(func() {
+		if closing {
+			return
+		}
 		ui.modal = nil
+		removeKeys()
 		ui.restoreFocus(previous)
 		ui.resumeGuide()
+		ui.flushPendingDialog()
 	})
 	ui.modal = &modalActions{dismiss: closeWith, confirm: closeWith, enter: closeWith}
 	d.Show()
+	ui.fitDialog(d, body)
 	ui.win.Canvas().Focus(closeBtn)
 }
 
-// dialogWindow is the currently shown custom dialog. Only the UI goroutine
-// touches it.
-var dialogWindow dialog.Dialog
+type dialogKeyShortcut struct{ name string }
 
-// pendingDialogs holds dialogs that arrived while another modal was already
-// open; closing a dialog opens the oldest queued one so results and errors are
-// not silently lost. Only the UI goroutine touches it.
-var pendingDialogs []func()
+func (s dialogKeyShortcut) ShortcutName() string { return s.name }
+
+// bindDialogKeys registers Escape/Enter as canvas shortcuts, so they still
+// work after clicking a selectable report (whose TypedKey would otherwise eat
+// them). The returned func removes both shortcuts.
+func (ui *App) bindDialogKeys(dismiss, enter func()) func() {
+	canvas := ui.win.Canvas()
+	escape := dialogKeyShortcut{name: "causeway.dialog.escape"}
+	ret := dialogKeyShortcut{name: "causeway.dialog.enter"}
+	canvas.AddShortcut(escape, func(fyne.Shortcut) { dismiss() })
+	canvas.AddShortcut(ret, func(fyne.Shortcut) { enter() })
+	return func() {
+		canvas.RemoveShortcut(escape)
+		canvas.RemoveShortcut(ret)
+	}
+}
+
+// dialogMessage pre-wraps text so Fyne does not size a dialog from the
+// unwrapped single-line minimum, and caps the body height with a scroll.
+func dialogMessage(message string) fyne.CanvasObject {
+	label := widget.NewLabel(wrapDialogText(message, dialogWidth-dialogBodyPadding*2))
+	scroll := container.NewVScroll(label)
+	height := label.MinSize().Height
+	if height > dialogBodyMax {
+		height = dialogBodyMax
+	}
+	if height < 28 {
+		height = 28
+	}
+	scroll.SetMinSize(fyne.NewSize(dialogWidth-dialogBodyPadding*2, height))
+	return scroll
+}
+
+// wrapDialogText breaks at spaces when possible and at rune boundaries for
+// CJK text, measuring with the current theme font.
+func wrapDialogText(text string, maxWidth float32) string {
+	textSize := fyne.CurrentApp().Settings().Theme().Size(theme.SizeNameText)
+	measure := func(value []rune) float32 {
+		return fyne.MeasureText(string(value), textSize, fyne.TextStyle{}).Width
+	}
+	var lines []string
+	for _, paragraph := range strings.Split(text, "\n") {
+		if paragraph == "" {
+			lines = append(lines, "")
+			continue
+		}
+		var line []rune
+		for _, r := range paragraph {
+			if len(line) == 0 || measure(append(line, r)) <= maxWidth {
+				line = append(line, r)
+				continue
+			}
+			lastSpace := -1
+			for i := len(line) - 1; i >= 0; i-- {
+				if unicode.IsSpace(line[i]) {
+					lastSpace = i
+					break
+				}
+			}
+			if lastSpace >= 0 {
+				lines = append(lines, string(line[:lastSpace]))
+				line = append([]rune(nil), line[lastSpace+1:]...)
+				if measure(append(line, r)) > maxWidth && len(line) > 0 {
+					lines = append(lines, string(line))
+					line = []rune{r}
+				} else {
+					line = append(line, r)
+				}
+				continue
+			}
+			lines = append(lines, string(line))
+			line = []rune{r}
+		}
+		lines = append(lines, string(line))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// fitDialog sizes a custom dialog to its content, clamped to the window so a
+// long warning cannot push its buttons below the screen.
+func (ui *App) fitDialog(d dialog.Dialog, content fyne.CanvasObject) {
+	canvasSize := ui.win.Canvas().Size()
+	width := max(content.MinSize().Width+dialogBodyPadding, float32(dialogMinWidth))
+	height := max(content.MinSize().Height+dialogBodyPadding, float32(dialogMinHeight))
+	if canvasSize.Width > 0 {
+		width = min(width, canvasSize.Width-dialogBodyPadding)
+	}
+	if canvasSize.Height > 0 {
+		height = min(height, canvasSize.Height-dialogBodyPadding*2)
+	}
+	width = max(width, 200)
+	height = max(height, 80)
+	d.Resize(fyne.NewSize(width, height))
+}
 
 // flushPendingDialog opens the next queued dialog, if any.
 func (ui *App) flushPendingDialog() {
-	if ui.modal != nil || len(pendingDialogs) == 0 {
+	if ui.modal != nil || len(ui.pendingDialogs) == 0 {
 		return
 	}
-	next := pendingDialogs[0]
-	pendingDialogs = pendingDialogs[1:]
+	next := ui.pendingDialogs[0]
+	ui.pendingDialogs = ui.pendingDialogs[1:]
 	next()
 }
 

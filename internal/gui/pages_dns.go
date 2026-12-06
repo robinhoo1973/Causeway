@@ -24,13 +24,14 @@ func (ui *App) pageDNS() fyne.CanvasObject {
 	apply := button("保存并应用", widget.HighImportance, nil)
 	apply.OnTapped = func() {
 		next := collectDNS()
+		dnsRev := ui.dirtyRevision("dns")
 		ui.background(apply, func() func() {
 			if err := ui.svc.SaveDNS(next); err != nil {
 				return func() { ui.err("保存 DNS 失败", err) }
 			}
 			result, err := ui.svc.Apply()
 			return func() {
-				ui.clearDirty("dns")
+				ui.clearDirtyIf("dns", dnsRev)
 				ui.invalidatePathResults()
 				ui.refresh()
 				if err != nil {
@@ -190,6 +191,7 @@ func (ui *App) pageDNS() fyne.CanvasObject {
 }
 
 func (ui *App) saveDNS(btn *widget.Button, dns core.DNSConfig, message string) {
+	dnsRev := ui.dirtyRevision("dns")
 	ui.background(btn, func() func() {
 		err := ui.svc.SaveDNS(dns)
 		return func() {
@@ -197,7 +199,7 @@ func (ui *App) saveDNS(btn *widget.Button, dns core.DNSConfig, message string) {
 				ui.err("保存 DNS 失败", err)
 				return
 			}
-			ui.clearDirty("dns")
+			ui.clearDirtyIf("dns", dnsRev)
 			ui.invalidatePathResults()
 			ui.info("已保存", message)
 			ui.refresh()

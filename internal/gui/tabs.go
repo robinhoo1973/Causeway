@@ -15,13 +15,14 @@ import (
 // Left/Right, while keeping the AppTabs-like Items API used by the pages.
 type tabView struct {
 	widget.BaseWidget
-	ui       *App
-	key      string
-	Items    []*container.TabItem
-	selected int
-	bar      *fyne.Container
-	stack    *fyne.Container
-	chips    []*tabChip
+	ui        *App
+	key       string
+	Items     []*container.TabItem
+	selected  int
+	bar       *fyne.Container
+	stack     *fyne.Container
+	separator *widget.Separator
+	chips     []*tabChip
 }
 
 func (ui *App) tabs(key string, items ...*container.TabItem) *tabView {
@@ -29,6 +30,7 @@ func (ui *App) tabs(key string, items ...*container.TabItem) *tabView {
 	view.ExtendBaseWidget(view)
 	view.bar = container.NewHBox()
 	view.stack = container.NewStack()
+	view.separator = widget.NewSeparator()
 	view.selected = ui.tabIndex[key]
 	if view.selected < 0 || view.selected >= len(items) {
 		view.selected = 0
@@ -49,7 +51,7 @@ func (ui *App) tabs(key string, items ...*container.TabItem) *tabView {
 func (v *tabView) CreateRenderer() fyne.WidgetRenderer {
 	return widget.NewSimpleRenderer(container.NewVBox(
 		v.bar,
-		widget.NewSeparator(),
+		v.separator,
 		v.stack,
 	))
 }
@@ -74,6 +76,31 @@ func (v *tabView) SetContent(index int, content fyne.CanvasObject) {
 	}
 	v.Items[index].Content = content
 	v.syncContent()
+	v.Refresh()
+	if v.ui != nil {
+		v.ui.remeasurePage()
+	}
+}
+
+// MinSize accounts for every tab body, not just the selected one: hidden
+// Stack children are skipped by Fyne, so a taller tab would otherwise be laid
+// out at the initial tab's height and clipped when selected.
+func (v *tabView) MinSize() fyne.Size {
+	v.ExtendBaseWidget(v)
+	if v.bar == nil || v.separator == nil {
+		return fyne.Size{}
+	}
+	bar := v.bar.MinSize()
+	size := fyne.NewSize(bar.Width, bar.Height+v.separator.MinSize().Height)
+	for _, item := range v.Items {
+		if item == nil || item.Content == nil {
+			continue
+		}
+		min := item.Content.MinSize()
+		size.Width = max(size.Width, min.Width)
+		size.Height = max(size.Height, bar.Height+v.separator.MinSize().Height+min.Height)
+	}
+	return size
 }
 
 func (v *tabView) syncContent() {

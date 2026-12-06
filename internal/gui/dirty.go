@@ -13,12 +13,30 @@ func (ui *App) markDirty(scope string) {
 	}
 	if ui.dirty == nil {
 		ui.dirty = make(map[string]struct{})
+		ui.dirtyGen = make(map[string]uint64)
 	}
+	ui.dirtyGen[scope]++
 	if _, ok := ui.dirty[scope]; ok {
 		return
 	}
 	ui.dirty[scope] = struct{}{}
 	ui.refreshChrome()
+}
+
+// dirtyRevision snapshots how many edits a scope has seen. A save captures
+// it before starting and only clears the dirty flag if no new edit happened
+// while the save was in flight.
+func (ui *App) dirtyRevision(scope string) uint64 {
+	if ui.dirtyGen == nil {
+		return 0
+	}
+	return ui.dirtyGen[scope]
+}
+
+func (ui *App) clearDirtyIf(scope string, revision uint64) {
+	if ui.dirtyRevision(scope) == revision {
+		ui.clearDirty(scope)
+	}
 }
 
 func (ui *App) clearDirty(scope string) {
@@ -34,6 +52,7 @@ func (ui *App) clearPageDirty(page string) {
 	for scope := range ui.dirty {
 		if dirtyPage(scope) == page {
 			delete(ui.dirty, scope)
+			delete(ui.dirtyGen, scope)
 			cleared = true
 		}
 	}

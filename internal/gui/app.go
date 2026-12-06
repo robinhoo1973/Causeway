@@ -13,6 +13,7 @@ import (
 	fyneapp "fyne.io/fyne/v2/app"
 	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
+	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
@@ -49,8 +50,12 @@ type App struct {
 	refreshing     bool
 	refreshPending bool
 	statusGen      uint64
+	pageGen        uint64
 	modal          *modalActions
+	dialogWindow   dialog.Dialog
+	pendingDialogs []func()
 	dirty          map[string]struct{}
+	dirtyGen       map[string]uint64
 	guide          *guideLayer
 	guideArmed     bool
 	root           fyne.CanvasObject
@@ -114,10 +119,15 @@ func Run() error {
 		// client-side titlebar is not duplicated inside the content.
 		ui.titleHost.Hide()
 	}
-	// 1120x680 leaves room for native window decorations on a 1366x768
-	// laptop, including 125% scaling; pageWidthBound stops it shrinking below
-	// the layout floor.
-	win.Resize(fyne.NewSize(1120, 680))
+	// Prefer 1120x680, but never open larger than the usable canvas: at 125%
+	// scaling a 1366x768 laptop reports only ~1093x614 logical pixels, and a
+	// fixed 1120x680 window would put the status bar off-screen.
+	wanted := fyne.NewSize(1120, 680)
+	if canvasSize := win.Canvas().Size(); canvasSize.Width > 0 && canvasSize.Height > 0 {
+		wanted.Width = min(wanted.Width, canvasSize.Width)
+		wanted.Height = min(wanted.Height, canvasSize.Height)
+	}
+	win.Resize(wanted)
 	win.CenterOnScreen()
 	win.Canvas().SetOnTypedKey(func(ev *fyne.KeyEvent) {
 		if ui.modal != nil {
@@ -359,11 +369,13 @@ func (ui *App) versionLabel() string {
 
 func (ui *App) buildStatusbar() fyne.CanvasObject {
 	ui.statusText = muted(ui.statusbarText())
+	ui.statusText.Truncation = fyne.TextTruncateEllipsis
+	ui.statusText.Refresh()
 	hide := widget.NewButton("隐藏到托盘", func() { ui.hideToTray() })
 	hide.Importance = widget.LowImportance
 	tour := widget.NewButton("使用引导", func() { ui.startGuide(true) })
 	tour.Importance = widget.LowImportance
-	bar := container.NewBorder(nil, nil, ui.statusText, container.NewHBox(tour, hide))
+	bar := container.NewBorder(nil, nil, nil, container.NewHBox(tour, hide), ui.statusText)
 	bg := canvas.NewRectangle(colorPanel2)
 	return container.NewStack(bg, container.NewPadded(bar))
 }
@@ -622,6 +634,7 @@ func (ui *App) rebuild() {
 	if ui.scroll == nil {
 		return
 	}
+	ui.pageGen++
 	offset := ui.scroll.Offset
 	ui.scroll.Content = ui.buildPage()
 	ui.scroll.Refresh()
@@ -642,6 +655,23 @@ func (ui *App) rebuild() {
 		ui.headerDesc.SetText(desc)
 	}
 	ui.refreshChrome()
+}
+
+// remeasurePage grows the scroll content to the page's new minimum after a
+// tab body is replaced. Fyne does not re-run ancestor layouts when a child's
+// MinSize changes, so without this a taller tab body is clipped.
+func (ui *App) remeasurePage() {
+	if ui.scroll == nil || ui.scroll.Content == nil {
+		return
+	}
+	content := ui.scroll.Content
+	min := content.MinSize()
+	size := content.Size()
+	if size.Height < min.Height {
+		content.Resize(fyne.NewSize(size.Width, min.Height))
+	}
+	content.Refresh()
+	ui.scroll.Refresh()
 }
 
 // refreshChrome updates the parts that are safe to change without rebuilding
@@ -753,6 +783,9 @@ func (ui *App) recheck(btn *widget.Button) {
 	ui.background(btn, func() func() {
 		status := ui.svc.Status()
 		return func() {
+			// Supersede any refresh started before this explicit reload;
+			// otherwise its older snapshot can land after the forced one.
+			ui.statusGen++
 			// The forced rebuild replaces the page from saved state; drop
 			// dirty flags for edits it is about to discard so the UI does
 			// not keep claiming unsaved changes.

@@ -84,6 +84,7 @@ func (ui *App) pageBridge() fyne.CanvasObject {
 				policy.PortalDomains = append([]string(nil), policy.PortalDomains...)
 				next.Policies[stagedMode] = policy
 			}
+			policyRev := ui.dirtyRevision("bridge.policy")
 			ui.background(save, func() func() {
 				err := ui.svc.SaveBridge(next)
 				return func() {
@@ -91,7 +92,7 @@ func (ui *App) pageBridge() fyne.CanvasObject {
 						ui.err("保存模式策略失败", err)
 						return
 					}
-					ui.clearDirty("bridge.policy")
+					ui.clearDirtyIf("bridge.policy", policyRev)
 					ui.info("已保存", mode.Label()+"及本页已暂存的模式策略已写入配置；点击「应用变更」后生效。")
 					ui.refresh()
 				}
@@ -189,6 +190,7 @@ func (ui *App) pageBridge() fyne.CanvasObject {
 		next.Host = strings.TrimSpace(host.Text)
 		next.Port = portValue
 		next.ProbeURL = strings.TrimSpace(probe.Text)
+		upstreamRev := ui.dirtyRevision("bridge.upstream")
 		ui.background(saveUpstream, func() func() {
 			err := ui.svc.SaveUpstream(next)
 			return func() {
@@ -196,7 +198,7 @@ func (ui *App) pageBridge() fyne.CanvasObject {
 					ui.err("保存出口失败", err)
 					return
 				}
-				ui.clearDirty("bridge.upstream")
+				ui.clearDirtyIf("bridge.upstream", upstreamRev)
 				ui.info("已保存", "上游出口已写入配置；点击「应用变更」后生效。")
 				ui.refresh()
 			}

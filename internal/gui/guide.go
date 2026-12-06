@@ -142,7 +142,7 @@ func (u *App) armGuide() {
 }
 
 func (u *App) maybeStartGuide() {
-	if u == nil || u.guide == nil || !u.guideArmed || u.guideSeen() || u.guide.visible {
+	if u == nil || u.guide == nil || !u.guideArmed || u.guideSeen() || u.guide.visible || u.guide.paused {
 		return
 	}
 	if u.status.BackendError != "" || u.status.LastError != "" || u.modal != nil {
@@ -166,7 +166,11 @@ func (u *App) startGuide(manual bool) {
 	}
 	if manual {
 		// The prompt below is an in-window overlay: restore a window hidden
-		// to the tray or it would be invisible.
+		// to the tray so it is visible. A paused guide would otherwise be
+		// resumed by restoreWindow and Start would return at its old step.
+		if u.guide.paused {
+			u.guide.Stop()
+		}
 		u.restoreWindow()
 	}
 	if u.anyDirty() {
@@ -207,14 +211,15 @@ type guideLayer struct {
 	next     *widget.Button
 	skip     *widget.Button
 
-	anim        *fyne.Animation
-	pulsers     []guidePulser
-	animations  func() bool
-	visible     bool
-	paused      bool
-	seenMarked  bool
-	watchTicker *time.Ticker
-	watchDone   chan struct{}
+	anim          *fyne.Animation
+	pulsers       []guidePulser
+	animations    func() bool
+	visible       bool
+	paused        bool
+	seenMarked    bool
+	watchTicker   *time.Ticker
+	watchDone     chan struct{}
+	watchDisabled bool
 
 	lastTarget fyne.CanvasObject
 	lastPos    fyne.Position
@@ -351,6 +356,10 @@ func (g *guideLayer) showStep(runBefore bool) {
 			}
 			g.seenMarked = true
 			g.root.Refresh()
+			if g.scrollTargetIntoView(target) {
+				g.haveGeom = false
+				g.lastTarget = nil
+			}
 			g.startPulse()
 			return
 		}
@@ -370,6 +379,10 @@ func (g *guideLayer) refreshTarget() {
 	target := step.target(g.app)
 	if target == nil || !target.Visible() {
 		return
+	}
+	if g.scrollTargetIntoView(target) {
+		g.haveGeom = false
+		g.lastTarget = nil
 	}
 	changed := false
 	restart := false
@@ -403,8 +416,55 @@ func (g *guideLayer) refreshTarget() {
 	}
 }
 
+// scrollTargetIntoView moves the page scroll just enough that the highlighted
+// control is inside the viewport; the tour card is positioned over the window,
+// so a target below the fold would otherwise pulse invisibly.
+func (g *guideLayer) scrollTargetIntoView(target fyne.CanvasObject) bool {
+	if g == nil || g.app == nil || g.app.scroll == nil || target == nil {
+		return false
+	}
+	scroll := g.app.scroll
+	if scroll.Content == nil {
+		return false
+	}
+	targetPos, ok := g.app.objectPosition(target)
+	if !ok {
+		return false
+	}
+	scrollPos, ok := g.app.objectPosition(scroll)
+	if !ok {
+		return false
+	}
+	size := target.Size()
+	if size.Width <= 0 || size.Height <= 0 {
+		size = target.MinSize()
+	}
+	viewport := scroll.Size()
+	const margin = float32(24)
+	offset := scroll.Offset
+	switch {
+	case targetPos.Y < scrollPos.Y+margin:
+		offset.Y -= scrollPos.Y + margin - targetPos.Y
+	case targetPos.Y+size.Height > scrollPos.Y+viewport.Height-margin:
+		offset.Y += targetPos.Y + size.Height - (scrollPos.Y + viewport.Height - margin)
+	default:
+		return false
+	}
+	maxOffset := max(float32(0), scroll.Content.MinSize().Height-viewport.Height)
+	offset.Y = max(0, min(offset.Y, maxOffset))
+	if offset.Y == scroll.Offset.Y {
+		return false
+	}
+	scroll.ScrollToOffset(offset)
+	scroll.Refresh()
+	return true
+}
+
 func (g *guideLayer) startWatch() {
 	g.stopWatch()
+	if g.watchDisabled {
+		return
+	}
 	ticker := time.NewTicker(guideWatchPeriod)
 	done := make(chan struct{})
 	g.watchTicker, g.watchDone = ticker, done
@@ -472,22 +532,27 @@ type guidePulser interface {
 }
 
 type buttonPulser struct {
-	button *widget.Button
-	base   widget.Importance
+	button    *widget.Button
+	base      widget.Importance
+	applied   widget.Importance
+	hasPulsed bool
 }
 
 func (p *buttonPulser) pulse(v float32) {
+	p.hasPulsed = true
 	imp := widget.HighImportance
 	if p.base == widget.HighImportance || p.base == widget.DangerImportance {
 		imp = widget.MediumImportance
 	}
 	if v > 0.5 {
+		p.applied = imp
 		if p.button.Importance != imp {
 			p.button.Importance = imp
 			p.button.Refresh()
 		}
 		return
 	}
+	p.applied = p.base
 	if p.button.Importance != p.base {
 		p.button.Importance = p.base
 		p.button.Refresh()
@@ -495,19 +560,25 @@ func (p *buttonPulser) pulse(v float32) {
 }
 
 func (p *buttonPulser) restore() {
-	if p.button.Importance != p.base {
+	// Only undo the pulse if the app has not changed the button since;
+	// otherwise restoring the snapshot would overwrite a newer state.
+	if p.hasPulsed && p.button.Importance == p.applied && p.button.Importance != p.base {
 		p.button.Importance = p.base
 		p.button.Refresh()
 	}
 }
 
 type navPulser struct {
-	item *navItem
-	base bool
+	item      *navItem
+	base      bool
+	applied   bool
+	hasPulsed bool
 }
 
 func (p *navPulser) pulse(v float32) {
+	p.hasPulsed = true
 	hovered := v > 0.5
+	p.applied = hovered
 	if p.item.hovered != hovered {
 		p.item.hovered = hovered
 		p.item.Refresh()
@@ -515,7 +586,7 @@ func (p *navPulser) pulse(v float32) {
 }
 
 func (p *navPulser) restore() {
-	if p.item.hovered != p.base {
+	if p.hasPulsed && p.item.hovered == p.applied && p.item.hovered != p.base {
 		p.item.hovered = p.base
 		p.item.Refresh()
 	}

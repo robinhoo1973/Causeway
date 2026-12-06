@@ -104,6 +104,9 @@ func (causewayTheme) Color(name fyne.ThemeColorName, variant fyne.ThemeVariant) 
 }
 
 func (causewayTheme) Font(style fyne.TextStyle) fyne.Resource {
+	if style.Monospace {
+		return theme.DefaultTheme().Font(style)
+	}
 	if style.Bold {
 		return cjkBoldFont
 	}

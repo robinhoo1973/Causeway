@@ -142,6 +142,7 @@ func (ui *App) pageNode() fyne.CanvasObject {
 					return
 				}
 				urlEntry.SetText("")
+				ui.clearPageDirty("node")
 				ui.info("导入成功", "节点："+firstNonEmpty(view.Name, view.Server)+"\n已加入节点库并设为当前节点；点击「应用变更」后生效。")
 				ui.refresh()
 			}
@@ -197,6 +198,7 @@ func (ui *App) pageNode() fyne.CanvasObject {
 				message = "已切换并应用：" + label + "\n" + result.Message
 			}
 			return func() {
+				ui.clearPageDirty("node")
 				ui.info("节点切换", message)
 				ui.invalidatePathResults()
 				ui.refresh()
@@ -293,13 +295,14 @@ func (ui *App) pageNode() fyne.CanvasObject {
 			ui.err("保存节点失败", err)
 			return
 		}
+		nodeRev := ui.dirtyRevision("node")
 		ui.background(saveBtn, func() func() {
 			if _, err := ui.svc.SaveNode(node); err != nil {
 				return func() { ui.err("保存节点失败", err) }
 			}
 			result, err := ui.svc.TestNode()
 			return func() {
-				ui.clearDirty("node")
+				ui.clearDirtyIf("node", nodeRev)
 				ui.refresh()
 				if err != nil {
 					ui.err("节点已保存，但引擎检查失败", err)

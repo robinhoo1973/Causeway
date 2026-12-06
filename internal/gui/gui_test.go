@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
 	svcapp "github.com/robinhoo1973/causeway/internal/app"
@@ -122,6 +124,9 @@ func newTestUI(t *testing.T, backend *fakeBackend, page string) *App {
 	ui.status.Normalize()
 	ui.win = test.NewTempWindow(t, nil)
 	ui.win.SetContent(ui.buildRoot())
+	if ui.guide != nil {
+		ui.guide.watchDisabled = true
+	}
 	return ui
 }
 
@@ -403,6 +408,41 @@ func TestTypingMarksDirtyAndNavigationAsks(t *testing.T) {
 	}
 }
 
+func TestTabViewMinSizeCoversHiddenTabs(t *testing.T) {
+	backend := &fakeBackend{status: configuredStatus()}
+	ui := newTestUI(t, backend, "node")
+	tall := container.NewVBox(widget.NewLabel(strings.Repeat("较高内容\n", 30)))
+	view := ui.tabs("min-size-test",
+		container.NewTabItem("短", widget.NewLabel("短")),
+		container.NewTabItem("高", tall),
+	)
+	min := view.MinSize()
+	barHeight := view.bar.MinSize().Height + view.separator.MinSize().Height
+	if want := barHeight + tall.MinSize().Height; min.Height < want {
+		t.Fatalf("tab MinSize height = %v, want at least %v", min.Height, want)
+	}
+	view.Select(1)
+	if got := view.MinSize(); got.Height != min.Height {
+		t.Fatalf("selecting a tab changed MinSize from %v to %v", min.Height, got.Height)
+	}
+}
+
+func TestDialogMessageWrapsAndBoundsLongText(t *testing.T) {
+	backend := &fakeBackend{status: configuredStatus()}
+	newTestUI(t, backend, "overview")
+	message := strings.Repeat("这是一段很长的警告文本，用来确认对话框不会把按钮挤出屏幕。", 20)
+	body := dialogMessage(message)
+	if got := body.MinSize().Height; got > dialogBodyMax {
+		t.Fatalf("dialog body height = %v, want <= %v", got, dialogBodyMax)
+	}
+	textSize := fyne.CurrentApp().Settings().Theme().Size(theme.SizeNameText)
+	for _, line := range strings.Split(wrapDialogText(message, 300), "\n") {
+		if width := fyne.MeasureText(line, textSize, fyne.TextStyle{}).Width; width > 300 {
+			t.Fatalf("wrapped line width = %v, want <= 300: %q", width, line)
+		}
+	}
+}
+
 func TestTabChipKeyboardMovesSelection(t *testing.T) {
 	backend := &fakeBackend{status: configuredStatus()}
 	ui := newTestUI(t, backend, "dns")
@@ -525,6 +565,32 @@ func TestGuideReducedMotionRestoresTarget(t *testing.T) {
 	if ui.navButtons["overview"].hovered {
 		t.Fatal("static pulse did not restore the nav target")
 	}
+}
+
+func TestClearDirtyIfKeepsEditsMadeDuringSave(t *testing.T) {
+	backend := &fakeBackend{status: configuredStatus()}
+	ui := newTestUI(t, backend, "dns")
+	ui.markDirty("dns")
+	revision := ui.dirtyRevision("dns")
+	ui.markDirty("dns") // another edit while the save is in flight
+	ui.clearDirtyIf("dns", revision)
+	if !ui.pageDirty("dns") {
+		t.Fatal("save cleared edits made while it was running")
+	}
+}
+
+func TestManualGuideRestartsAfterPause(t *testing.T) {
+	backend := &fakeBackend{status: configuredStatus()}
+	ui := newTestUI(t, backend, "overview")
+	ui.fyneApp.Preferences().SetInt(guidePrefKey, 0)
+	ui.guide.Start(true)
+	ui.guide.move(1)
+	ui.guide.Pause()
+	ui.startGuide(true)
+	if !ui.guide.visible || ui.guide.index != 0 {
+		t.Fatalf("manual replay did not restart: visible=%v index=%d", ui.guide.visible, ui.guide.index)
+	}
+	ui.guide.finish()
 }
 
 func TestApplyClearsStaleLeakResult(t *testing.T) {

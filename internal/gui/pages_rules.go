@@ -2,6 +2,7 @@ package gui
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -15,6 +16,8 @@ import (
 
 func (ui *App) pageRules() fyne.CanvasObject {
 	split := ui.status.Split
+	pendingAtBuild := slices.Contains(ui.status.Pending, "split")
+	pageGen := ui.pageGen
 	stop := button("停止分流", widget.DangerImportance, nil)
 	stop.OnTapped = func() {
 		ui.confirm("停止分流", "将停止 causeway.service：本机流量不再经过节点和分流规则，系统 DNS 由停止流程恢复。确定停止？", "停止", func() {
@@ -55,10 +58,10 @@ func (ui *App) pageRules() fyne.CanvasObject {
 						ui.err("保存模式失败", err)
 						return
 					}
-					if ui.current != "rules" {
-						// The user left the rules page while the save was
-						// in flight; do not latch page-local state on
-						// whatever page is shown now.
+					if ui.current != "rules" || ui.pageGen != pageGen {
+						// The user left (or the page was rebuilt) while the
+						// save was in flight; do not latch page-local state
+						// onto a page instance that is no longer mounted.
 						ui.refresh()
 						return
 					}
@@ -68,8 +71,16 @@ func (ui *App) pageRules() fyne.CanvasObject {
 					savedMode := mode
 					ui.localSplitMode = &savedMode
 					ui.status.Split.Mode = mode
-					if mode != split.Mode {
+					switch {
+					case mode != split.Mode:
 						ui.markPending("split")
+					case !pendingAtBuild:
+						// Back on the mode the running config already uses;
+						// drop only the synthetic pending entry this page
+						// added, not unrelated pending sections.
+						ui.status.Pending = slices.DeleteFunc(ui.status.Pending, func(section string) bool {
+							return section == "split"
+						})
 					}
 					ui.refreshChrome()
 					for key, item := range modeButtons {
@@ -181,6 +192,7 @@ func (ui *App) rulesPolicyTab(policy core.UserPolicy) fyne.CanvasObject {
 			split.Policy.Domains[ed.action] = splitLines(ed.domains.Text)
 			split.Policy.IPs[ed.action] = splitLines(ed.ips.Text)
 		}
+		policyRev := ui.dirtyRevision("rules.policy")
 		ui.background(save, func() func() {
 			err := ui.svc.SaveSplit(split)
 			return func() {
@@ -188,7 +200,7 @@ func (ui *App) rulesPolicyTab(policy core.UserPolicy) fyne.CanvasObject {
 					ui.err("保存策略失败", err)
 					return
 				}
-				ui.clearDirty("rules.policy")
+				ui.clearDirtyIf("rules.policy", policyRev)
 				ui.info("已保存", "用户策略已写入配置；点击「应用变更」后生效。")
 				ui.refresh()
 			}
@@ -263,12 +275,14 @@ func (ui *App) rulesSourcesTab() fyne.CanvasObject {
 
 	editorsBox := container.NewVBox()
 	type sourceEditor struct {
-		index int
-		url   *widget.Entry
-		on    *widget.Check
+		source          core.Source
+		originalURL     string
+		originalEnabled bool
+		url             *widget.Entry
+		on              *widget.Check
 	}
 	var editors []sourceEditor
-	for i, source := range sources.Sources {
+	for _, source := range sources.Sources {
 		urlEntry := widget.NewEntry()
 		urlEntry.SetText(source.URL)
 		check := widget.NewCheck(source.Category.Label(), nil)
@@ -276,7 +290,10 @@ func (ui *App) rulesSourcesTab() fyne.CanvasObject {
 		row := container.NewBorder(nil, nil, check,
 			chip(core.SourceStatusLabel(source.Status), sourceTone(source.Status)), urlEntry)
 		editorsBox.Add(panel(source.Name, container.NewVBox(row, muted(source.Format))))
-		editors = append(editors, sourceEditor{index: i, url: urlEntry, on: check})
+		editors = append(editors, sourceEditor{
+			source: source, originalURL: source.URL, originalEnabled: source.Enabled,
+			url: urlEntry, on: check,
+		})
 	}
 	// Every save on this page collects the current editors first; using the
 	// page-open copy would silently drop URL/enable edits.
@@ -285,15 +302,56 @@ func (ui *App) rulesSourcesTab() fyne.CanvasObject {
 		ui.watch("rules.sources", ed.url, ed.on)
 	}
 	collectSources = func() core.SourceConfig {
-		next := cloneSources(sources)
-		for _, ed := range editors {
-			next.Sources[ed.index].URL = strings.TrimSpace(ed.url.Text)
-			next.Sources[ed.index].Enabled = ed.on.Checked
+		// Rebase on the latest saved sources and overlay only rows the user
+		// actually edited, so an external edit to another row (web console or
+		// CLI) is not reverted by this page's snapshot.
+		base := ui.status.Sources
+		if len(base.Sources) == 0 && len(sources.Sources) > 0 {
+			// Never turn a transient empty status into a config that drops
+			// every source the page is still showing.
+			base = sources
 		}
-		// The schedule fields live in the other tab; collect them too so
-		// saving sources does not write the page-open schedule back.
-		next.UpdateTime = strings.TrimSpace(updateTime.Text)
-		next.Auto = autoUpdate.Checked
+		next := cloneSources(base)
+		for _, ed := range editors {
+			value := strings.TrimSpace(ed.url.Text)
+			urlChanged := value != ed.originalURL
+			enabledChanged := ed.on.Checked != ed.originalEnabled
+			if !urlChanged && !enabledChanged {
+				continue
+			}
+			index := slices.IndexFunc(next.Sources, func(item core.Source) bool {
+				return item.Category == ed.source.Category && item.Name == ed.source.Name
+			})
+			if index < 0 {
+				index = slices.IndexFunc(next.Sources, func(item core.Source) bool {
+					return item.Category == ed.source.Category && item.URL == ed.originalURL
+				})
+			}
+			replacement := ed.source
+			if index >= 0 {
+				// Start from the latest row so the field the user did not
+				// edit keeps an external change.
+				replacement = next.Sources[index]
+			}
+			if urlChanged {
+				replacement.URL = value
+			}
+			if enabledChanged {
+				replacement.Enabled = ed.on.Checked
+			}
+			if index >= 0 {
+				next.Sources[index] = replacement
+			} else {
+				next.Sources = append(next.Sources, replacement)
+			}
+		}
+		// The schedule fields live in the other tab; write them only when
+		// actually edited for the same reason.
+		if strings.TrimSpace(updateTime.Text) != firstNonEmpty(sources.UpdateTime, "04:00") ||
+			autoUpdate.Checked != sources.Auto {
+			next.UpdateTime = strings.TrimSpace(updateTime.Text)
+			next.Auto = autoUpdate.Checked
+		}
 		return next
 	}
 	save := button("保存数据源", widget.HighImportance, nil)
@@ -370,6 +428,7 @@ func (ui *App) renderSourcesUpdate() {
 }
 
 func (ui *App) saveSources(btn *widget.Button, sources core.SourceConfig, message string) {
+	sourcesRev := ui.dirtyRevision("rules.sources")
 	ui.background(btn, func() func() {
 		err := ui.svc.SaveSources(sources)
 		return func() {
@@ -377,7 +436,7 @@ func (ui *App) saveSources(btn *widget.Button, sources core.SourceConfig, messag
 				ui.err("保存数据源失败", err)
 				return
 			}
-			ui.clearDirty("rules.sources")
+			ui.clearDirtyIf("rules.sources", sourcesRev)
 			ui.info("已保存", message)
 			ui.refresh()
 		}
