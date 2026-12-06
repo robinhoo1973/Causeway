@@ -29,6 +29,7 @@ install -Dm0644 packaging/icons/causeway.svg "$PKG/usr/share/icons/hicolor/scala
 install -Dm0644 README.md "$PKG/usr/share/doc/causeway/README.md"
 install -Dm0644 NOTICE.md "$PKG/usr/share/doc/causeway/NOTICE.md"
 install -Dm0644 LICENSE "$PKG/usr/share/doc/causeway/copyright"
+install -Dm0644 internal/gui/assets/LICENSE-CausewaySans.txt "$PKG/usr/share/doc/causeway/LICENSE-CausewaySans.txt"
 install -d "$PKG/DEBIAN"
 install -m0755 packaging/deb/postinst "$PKG/DEBIAN/postinst"
 install -m0755 packaging/deb/prerm "$PKG/DEBIAN/prerm"

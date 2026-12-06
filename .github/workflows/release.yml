@@ -170,7 +170,7 @@ jobs:
         run: |
           $stage = "dist\win"
           New-Item -ItemType Directory -Force $stage | Out-Null
-          Copy-Item dist\causeway.exe,README.md,LICENSE,NOTICE.md $stage
+          Copy-Item dist\causeway.exe,README.md,LICENSE,NOTICE.md,internal\gui\assets\LICENSE-CausewaySans.txt $stage
           @{
             name = "causeway"; version = $env:VERSION; build = $env:BUILD
             tag = $env:TAG; platform = "windows"; arch = "amd64"

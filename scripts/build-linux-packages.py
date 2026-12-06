@@ -49,7 +49,12 @@ def stage(root: Path, binary: Path, docs: Path) -> None:
 
     docdir = root / "usr/share/doc/causeway"
     docdir.mkdir(parents=True)
-    for name, target in (("README.md", "README.md"), ("NOTICE.md", "NOTICE.md"), ("LICENSE", "copyright")):
+    for name, target in (
+        ("README.md", "README.md"),
+        ("NOTICE.md", "NOTICE.md"),
+        ("LICENSE", "copyright"),
+        ("internal/gui/assets/LICENSE-CausewaySans.txt", "LICENSE-CausewaySans.txt"),
+    ):
         shutil.copy2(docs / name, docdir / target)
 
 
@@ -73,8 +78,13 @@ def make_tarball(out: Path, binary: Path, docs: Path, version: str, build: str, 
         base.mkdir()
         shutil.copy2(binary, base / "causeway")
         (base / "causeway").chmod(0o755)
-        for name in ("README.md", "LICENSE", "NOTICE.md"):
-            shutil.copy2(docs / name, base / name)
+        for name, target in (
+            ("README.md", "README.md"),
+            ("LICENSE", "LICENSE"),
+            ("NOTICE.md", "NOTICE.md"),
+            ("internal/gui/assets/LICENSE-CausewaySans.txt", "LICENSE-CausewaySans.txt"),
+        ):
+            shutil.copy2(docs / name, base / target)
         write_build_info(base / "build-info.json", version, build, tag, arch)
         with tarfile.open(target, "w:gz") as archive:
             archive.add(base, arcname=base.name)

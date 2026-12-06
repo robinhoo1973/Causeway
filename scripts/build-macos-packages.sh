@@ -16,6 +16,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/causeway"
 chmod +x "$APP/Contents/MacOS/causeway"
+cp LICENSE NOTICE.md internal/gui/assets/LICENSE-CausewaySans.txt "$APP/Contents/Resources/"
 ICONSET="$OUT/Causeway.iconset"
 rm -rf "$ICONSET"; mkdir -p "$ICONSET"
 for size in 16 32 128 256 512; do
@@ -56,7 +57,7 @@ Path(out, "build-info.json").write_text(json.dumps({
     "tag": tag, "platform": "macos", "arch": arch,
 }, ensure_ascii=False) + "\n")
 PY
-cp README.md LICENSE NOTICE.md "$OUT/" 2>/dev/null || true
+cp README.md LICENSE NOTICE.md internal/gui/assets/LICENSE-CausewaySans.txt "$OUT/" 2>/dev/null || true
 # app zip / dmg
 ditto -c -k --keepParent "$APP" "$OUT/causeway_${VERSION}-r${BUILD}_macos_${ARCH}.app.zip"
 hdiutil create -volname Causeway -srcfolder "$APP" -ov -format UDZO "$OUT/causeway_${VERSION}-r${BUILD}_macos_${ARCH}.dmg" >/dev/null
@@ -74,7 +75,7 @@ TARROOT="$OUT/tarroot"
 rm -rf "$TARROOT"; mkdir -p "$TARROOT"
 ditto "$APP" "$TARROOT/Causeway.app"
 cp "$BIN" "$TARROOT/causeway"
-cp README.md LICENSE NOTICE.md "$OUT/build-info.json" "$TARROOT/"
+cp README.md LICENSE NOTICE.md internal/gui/assets/LICENSE-CausewaySans.txt "$OUT/build-info.json" "$TARROOT/"
 tar -czf "$OUT/causeway_${VERSION}-r${BUILD}_macos_${ARCH}.tar.gz" -C "$TARROOT" .
 rm -rf "$TARROOT" "$OUT/build-info.json"
 printf 'built macOS packages for %s\n' "$ARCH"
