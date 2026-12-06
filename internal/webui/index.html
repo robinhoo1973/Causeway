@@ -1760,17 +1760,17 @@ weixin.qq.com</textarea>
                 <div>
                   <div class="dns-upstream">
                     <div class="dns-upstream-head"><span class="status-dot ok"></span>国内 DNS <span class="right"><span class="action-chip direct">直连</span><label class="switch"><input type="checkbox" checked aria-label="启用国内 DNS"><span class="track"></span></label></span></div>
-                    <div class="input-row"><div class="field"><label>类型</label><select class="select"><option>UDP</option><option>DoH</option><option>DoT</option></select></div><div class="field"><label>地址</label><input class="input mono" value="223.5.5.5"></div></div>
+                    <div class="input-row"><div class="field"><label>类型</label><select class="select"><option value="udp">UDP</option><option value="https">DoH</option><option value="tls">DoT</option></select></div><div class="field"><label>地址</label><input class="input mono" value="223.5.5.5"></div></div>
                     <div class="field"><label>Detour</label><input class="input mono" value="direct"></div>
                   </div>
                   <div class="dns-upstream">
                     <div class="dns-upstream-head"><span class="status-dot ok"></span>远端 DNS <span class="right"><span class="action-chip proxy">代理</span><label class="switch"><input type="checkbox" checked aria-label="启用远端 DNS"><span class="track"></span></label></span></div>
-                    <div class="input-row"><div class="field"><label>类型</label><select class="select"><option>DoH</option><option>DoT</option><option>UDP</option></select></div><div class="field"><label>地址</label><input class="input mono" value="https://1.1.1.1/dns-query"></div></div>
+                    <div class="input-row"><div class="field"><label>类型</label><select class="select"><option value="https">DoH</option><option value="tls">DoT</option><option value="udp">UDP</option></select></div><div class="field"><label>地址</label><input class="input mono" value="https://1.1.1.1/dns-query"></div></div>
                     <div class="input-row"><div class="field"><label>Detour</label><input class="input mono" value="proxy"></div><div class="field"><label>Bootstrap</label><input class="input mono" value="223.5.5.5"></div></div>
                   </div>
                   <div class="dns-upstream">
                     <div class="dns-upstream-head"><span class="status-dot ok"></span>Bootstrap DNS <span class="right"><span class="action-chip direct">直连</span><label class="switch"><input type="checkbox" checked aria-label="启用 Bootstrap DNS"><span class="track"></span></label></span></div>
-                    <div class="input-row"><div class="field"><label>类型</label><select class="select"><option>UDP</option><option>DoH</option></select></div><div class="field"><label>地址</label><input class="input mono" value="223.5.5.5"></div></div>
+                    <div class="input-row"><div class="field"><label>类型</label><select class="select"><option value="udp">UDP</option><option value="https">DoH</option></select></div><div class="field"><label>地址</label><input class="input mono" value="223.5.5.5"></div></div>
                     <div class="field"><label>Detour</label><input class="input mono" value="direct"><div class="hint">用于解析远端 DoH 主机名；不能指向需要代理的名字。</div></div>
                   </div>
                   <div class="dns-upstream">
@@ -2001,9 +2001,9 @@ weixin.qq.com</textarea>
               <div class="card-body">
                 <div class="bridge-policy-panel active" data-bridge-policy="office">
                   <div class="bridge-policy-grid">
-                    <div class="field"><label>出口策略</label><select class="select"><option>公司代理</option><option>直连</option><option>阻断</option></select></div>
-                    <div class="field"><label>DNS 策略</label><select class="select"><option>原公司 DNS</option><option>国内直连</option><option>远端代理</option><option>阻断</option></select></div>
-                    <div class="field"><label>未命中流量</label><select class="select"><option>代理</option><option>直连</option><option>阻断</option></select></div>
+                    <div class="field"><label>出口策略</label><select class="select"><option value="company">公司代理</option><option value="direct">直连</option><option value="block">阻断</option></select></div>
+                    <div class="field"><label>DNS 策略</label><select class="select"><option value="company">原公司 DNS</option><option value="domestic">国内直连</option><option value="remote">远端代理</option><option value="block">阻断</option></select></div>
+                    <div class="field"><label>未命中流量</label><select class="select"><option value="company">代理</option><option value="direct">直连</option><option value="block">阻断</option></select></div>
                     <div class="field"><label>门户认证</label><div class="switch-line"><label class="switch"><input type="checkbox" aria-label="公司网络门户认证"><span class="track"></span></label><span>关闭</span></div></div>
                   </div>
                   <div class="callout"><span class="ico">●</span><span>公司网络默认使用「公司代理 / 上游出口」中的地址与端口；Trojan detour 与探活共用同一配置。</span></div>
@@ -2011,24 +2011,24 @@ weixin.qq.com</textarea>
 
                 <div class="bridge-policy-panel" data-bridge-policy="home">
                   <div class="bridge-policy-grid">
-                    <div class="field"><label>出口策略</label><select class="select"><option>直连</option><option>公司代理</option><option>阻断</option></select></div>
-                    <div class="field"><label>DNS 策略</label><select class="select"><option>国内直连</option><option>原 DNS</option><option>远端代理</option><option>阻断</option></select></div>
-                    <div class="field"><label>未命中流量</label><select class="select"><option>直连</option><option>代理</option><option>阻断</option></select></div>
+                    <div class="field"><label>出口策略</label><select class="select"><option value="direct">直连</option><option value="company">公司代理</option><option value="block">阻断</option></select></div>
+                    <div class="field"><label>DNS 策略</label><select class="select"><option value="domestic">国内直连</option><option value="company">原 DNS</option><option value="remote">远端代理</option><option value="block">阻断</option></select></div>
+                    <div class="field"><label>未命中流量</label><select class="select"><option value="direct">直连</option><option value="company">代理</option><option value="block">阻断</option></select></div>
                     <div class="field"><label>门户认证</label><div class="switch-line"><label class="switch"><input type="checkbox" aria-label="家庭网络门户认证"><span class="track"></span></label><span>关闭</span></div></div>
                   </div>
                   <div class="bridge-policy-extra">
                     <div class="field"><label>信任要求</label><select class="select"><option>验证代理不可达 + 直连 HTTPS 可用</option><option>仅指纹匹配</option></select></div>
                     <div class="field"><label>自动信任</label><div class="switch-line"><label class="switch"><input type="checkbox" checked aria-label="自动信任家庭网络"><span class="track"></span></label><span>开启</span></div></div>
-                    <div class="field"><label>回退</label><select class="select"><option>阻断</option><option>直连</option><option>公司代理</option></select></div>
+                    <div class="field"><label>回退</label><select class="select"><option value="block">阻断</option><option value="direct">直连</option><option value="company">公司代理</option></select></div>
                   </div>
                   <div class="callout"><span class="ico">●</span><span>家庭网络不再硬编码直连；可改成公司代理或自定义上游。默认仅在代理不可达且直连 HTTPS 通过时判定为家庭。</span></div>
                 </div>
 
                 <div class="bridge-policy-panel" data-bridge-policy="hotel">
                   <div class="bridge-policy-grid">
-                    <div class="field"><label>出口策略</label><select class="select"><option>直连（Trojan 直连）</option><option>公司代理</option><option>阻断</option></select></div>
-                    <div class="field"><label>DNS 策略</label><select class="select"><option>门户放行 + 国内直连</option><option>原 DHCP DNS</option><option>远端代理</option><option>阻断</option></select></div>
-                    <div class="field"><label>未命中流量</label><select class="select"><option>直连</option><option>阻断</option><option>代理</option></select></div>
+                    <div class="field"><label>出口策略</label><select class="select"><option value="direct">直连（Trojan 直连）</option><option value="company">公司代理</option><option value="block">阻断</option></select></div>
+                    <div class="field"><label>DNS 策略</label><select class="select"><option value="portal">门户放行 + 国内直连</option><option value="dhcp">原 DHCP DNS</option><option value="remote">远端代理</option><option value="block">阻断</option></select></div>
+                    <div class="field"><label>未命中流量</label><select class="select"><option value="direct">直连</option><option value="block">阻断</option><option value="company">代理</option></select></div>
                     <div class="field"><label>门户认证</label><div class="switch-line"><label class="switch"><input type="checkbox" checked aria-label="酒店网络门户认证"><span class="track"></span></label><span>开启</span></div></div>
                   </div>
                   <div class="bridge-policy-extra">
@@ -2041,13 +2041,13 @@ weixin.qq.com</textarea>
 
                 <div class="bridge-policy-panel" data-bridge-policy="unknown">
                   <div class="bridge-policy-grid">
-                    <div class="field"><label>出口策略</label><select class="select"><option>阻断</option><option>直连</option><option>公司代理</option></select></div>
-                    <div class="field"><label>DNS 策略</label><select class="select"><option>阻断</option><option>国内直连</option><option>远端代理</option><option>允许门户 DNS</option></select></div>
-                    <div class="field"><label>未命中流量</label><select class="select"><option>阻断</option><option>直连</option><option>代理</option></select></div>
+                    <div class="field"><label>出口策略</label><select class="select"><option value="block">阻断</option><option value="direct">直连</option><option value="company">公司代理</option></select></div>
+                    <div class="field"><label>DNS 策略</label><select class="select"><option value="block">阻断</option><option value="domestic">国内直连</option><option value="remote">远端代理</option><option value="portal">允许门户 DNS</option></select></div>
+                    <div class="field"><label>未命中流量</label><select class="select"><option value="block">阻断</option><option value="direct">直连</option><option value="company">代理</option></select></div>
                     <div class="field"><label>门户认证</label><div class="switch-line"><label class="switch"><input type="checkbox" aria-label="未知网络门户认证"><span class="track"></span></label><span>关闭</span></div></div>
                   </div>
                   <div class="bridge-policy-extra">
-                    <div class="field"><label>未知网络回退</label><select class="select"><option>阻断并报警（推荐）</option><option>保持上次模式</option><option>直连</option></select></div>
+                    <div class="field"><label>未知网络回退</label><select class="select"><option value="block">阻断并报警（推荐）</option><option value="direct">直连</option><option value="company">公司代理</option></select></div>
                     <div class="field"><label>允许覆盖</label><div class="switch-line"><label class="switch"><input type="checkbox" checked aria-label="允许覆盖未知网络默认策略"><span class="track"></span></label><span>开启</span></div></div>
                     <div class="field"><label>审计</label><select class="select"><option>记录并通知</option><option>仅记录</option></select></div>
                   </div>
@@ -2068,7 +2068,7 @@ weixin.qq.com</textarea>
               </div>
               <div class="card-body">
                 <div class="upstream-grid">
-                  <div class="field"><label>出口模式</label><select class="select"><option>自动 · 公司代理 / 家庭直连</option><option>始终使用公司代理</option><option>始终直连</option></select></div>
+                  <div class="field"><label>出口模式</label><select class="select"><option value="auto">自动 · 公司代理 / 家庭直连</option><option value="always">始终使用公司代理</option><option value="direct">始终直连</option></select></div>
                   <div class="field"><label>代理地址</label><input class="input mono" value="proxy.corp.example"></div>
                   <div class="field"><label>代理端口</label><input class="input mono" value="80"></div>
                   <div class="field"><label>探测 URL</label><input class="input mono" value="http://proxy.corp.example:80"></div>

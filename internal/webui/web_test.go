@@ -122,6 +122,13 @@ func TestAPIRejectsForeignHostCrossOriginAndNonJSON(t *testing.T) {
 	if resp := serve(handler, big); resp.Code != http.StatusBadRequest || !strings.Contains(resp.Body.String(), "超过") {
 		t.Fatalf("oversized body: %d %s", resp.Code, resp.Body)
 	}
+	// The whole-section editor needs more than the 64 KiB endpoint default;
+	// a 100 KiB split section must still be accepted.
+	large := `{"section":"split","revision":"","data":{"policy":{"domains":{"proxy":["` +
+		strings.Repeat("a", 100<<10) + `"]}}}}`
+	if resp := serve(handler, request(http.MethodPost, "/api/config/section", large, auth)); resp.Code != http.StatusOK {
+		t.Fatalf("large section body: %d %s", resp.Code, resp.Body)
+	}
 	if backend.applied != 0 {
 		t.Fatal("rejected requests reached the backend")
 	}

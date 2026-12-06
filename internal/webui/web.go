@@ -37,7 +37,10 @@ var indexHTML []byte
 // which this server never answers.
 const TokenHeader = "X-Causeway-Token"
 
-const maxRequestBody = 64 << 10
+const (
+	maxRequestBody        = 64 << 10
+	maxSectionRequestBody = 4 << 20
+)
 
 type Options struct {
 	Addr string
@@ -217,7 +220,13 @@ func (s *Server) guardAPI(next http.Handler) http.Handler {
 				return
 			}
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBody)
+		limit := int64(maxRequestBody)
+		// The section editor sends a whole config section, including complete
+		// user-policy domain/IP lists, so it needs a larger cap.
+		if r.URL.Path == "/api/config/section" {
+			limit = maxSectionRequestBody
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		next.ServeHTTP(w, r)
 	})
 }
@@ -233,7 +242,7 @@ func decodeJSON(r *http.Request, value any) error {
 	if err := decoder.Decode(value); err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			return fmt.Errorf("请求体超过 %d 字节", maxRequestBody)
+			return fmt.Errorf("请求体超过允许的最大字节数")
 		}
 		return fmt.Errorf("请求体不是有效 JSON: %w", err)
 	}
@@ -314,7 +323,8 @@ func (s *Server) saveSection(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	status := s.svc.Status()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "revisions": status.Revisions})
 }
 
 func (s *Server) saveLAN(w http.ResponseWriter, r *http.Request) {
@@ -716,10 +726,10 @@ const liveScript = `<style>
 
   function clone(value){ return JSON.parse(JSON.stringify(value || {})); }
   function parseList(text){
-    var seen = {};
+    var seen = new Set();
     return String(text || '').split(/[\n,]+/).map(function(item){ return item.trim(); }).filter(function(item){
-      if (!item || seen[item]) return false;
-      seen[item] = true;
+      if (!item || seen.has(item)) return false;
+      seen.add(item);
       return true;
     });
   }
@@ -742,38 +752,28 @@ const liveScript = `<style>
     return control ? control.value.trim() : '';
   }
   function fieldSelect(root, label){ return fieldValue(root, label); }
-  function exitValue(text){
-    if (text.indexOf('直连') >= 0) return 'direct';
-    if (text.indexOf('阻断') >= 0 || text.indexOf('保持') >= 0) return 'block';
-    return 'company';
-  }
-  function dnsPolicyValue(text){
-    if (text.indexOf('门户') >= 0) return 'portal';
-    if (text.indexOf('DHCP') >= 0) return 'dhcp';
-    if (text.indexOf('原') >= 0) return 'company';
-    if (text.indexOf('国内') >= 0) return 'domestic';
-    if (text.indexOf('远端') >= 0) return 'remote';
-    return 'block';
-  }
-  function dnsTypeValue(text){
-    if (text === 'DoH' || text === 'https') return 'https';
-    if (text === 'DoT' || text === 'tls') return 'tls';
-    return 'udp';
-  }
   function dnsTypeLabel(type){
     if (type === 'https') return 'DoH';
     if (type === 'tls') return 'DoT';
     return 'UDP';
   }
+  function setSelectValue(control, value, label){
+    if (!control || value === undefined || value === null || value === '') return;
+    var found = false;
+    for (var i = 0; i < control.options.length; i++) {
+      if (control.options[i].value === String(value)) { found = true; break; }
+    }
+    if (!found) {
+      var option = document.createElement('option');
+      option.value = String(value);
+      option.textContent = label || String(value);
+      control.appendChild(option);
+    }
+    control.value = String(value);
+  }
   function setValue(id, value){
     var control = document.getElementById(id);
     if (control) control.value = value == null ? '' : String(value);
-  }
-  function setSelectContains(control, text){
-    if (!control) return;
-    for (var i = 0; i < control.options.length; i++) {
-      if (control.options[i].textContent.indexOf(text) >= 0) { control.value = control.options[i].value; return; }
-    }
   }
   function setSwitch(row, checked){
     var input = row && row.querySelector('input[type=checkbox]');
@@ -808,18 +808,25 @@ const liveScript = `<style>
     if (early) early.value = String((node.transport && node.transport.early_data) || 0);
   }
   function hydratePolicy(){
+    policyDrafts = {};
+    policyBaseline = {};
     var active = document.querySelector('.policy-action.active');
     loadPolicyDraft(active ? active.getAttribute('data-policy-action') : 'proxy');
   }
   var sourceSignature = '';
   function renderSources(sources){
-    var list = (sources && sources.sources) || [];
+    // An error/partial status has no sources; keep what is displayed rather
+    // than replacing it with an empty table. Unsaved source edits also win
+    // over a background refresh.
+    if (!sources || !Array.isArray(sources.sources)) return;
+    if (dirtySections.sources) return;
+    var list = sources.sources;
     var updateTime = document.querySelector('input[aria-label="更新时间"]');
     if (updateTime && sources && sources.update_time && updateTime.getAttribute('data-source-default') === null) {
       updateTime.value = sources.update_time;
       updateTime.setAttribute('data-source-default', updateTime.value);
     }
-    var signature = JSON.stringify(list.map(function(item){ return [item.category, item.name, item.url, item.enabled]; }));
+    var signature = JSON.stringify(list.map(function(item){ return [item.category, item.name, item.url, item.enabled, item.format, item.status, item.error, item.count, item.size]; }));
     if (signature === sourceSignature) return;
     var active = document.activeElement;
     if (active && active.closest && active.closest('table.source-config')) return;
@@ -878,6 +885,16 @@ const liveScript = `<style>
       });
     });
   }
+  function hydrateSources(sources){
+    if (!sources) return;
+    sourceSignature = '';
+    var updateTime = document.querySelector('input[aria-label="更新时间"]');
+    if (updateTime) {
+      updateTime.value = sources.update_time || '04:00';
+      updateTime.setAttribute('data-source-default', updateTime.value);
+    }
+    renderSources(sources);
+  }
   function hydrateDNS(dns){
     dns = dns || {};
     var keys = ['domestic', 'remote', 'bootstrap', 'company'];
@@ -887,7 +904,7 @@ const liveScript = `<style>
       var up = dns[key];
       setSwitch(block, up.enabled);
       var type = fieldControl(block, '类型');
-      if (type) setSelectContains(type, dnsTypeLabel(up.type));
+      if (type) setSelectValue(type, up.type || 'udp', dnsTypeLabel(up.type));
       var address = fieldControl(block, '地址');
       if (address) address.value = up.address || '';
       var detour = fieldControl(block, 'Detour');
@@ -912,11 +929,11 @@ const liveScript = `<style>
       var key = panel.getAttribute('data-bridge-policy');
       var policy = (bridge.policies || {})[key];
       if (!policy) return;
-      setSelectContains(fieldControl(panel, '出口策略'), policy.exit === 'company' ? '公司' : (policy.exit === 'direct' ? '直连' : '阻断'));
-      setSelectContains(fieldControl(panel, 'DNS 策略'), policy.dns === 'portal' ? '门户' : (policy.dns === 'domestic' ? '国内' : (policy.dns === 'remote' ? '远端' : (policy.dns === 'dhcp' ? 'DHCP' : (policy.dns === 'company' ? '原' : '阻断')))));
-      setSelectContains(fieldControl(panel, '未命中流量'), policy.unmatched === 'company' ? '代理' : (policy.unmatched === 'direct' ? '直连' : '阻断'));
+      setSelectValue(fieldControl(panel, '出口策略'), policy.exit);
+      setSelectValue(fieldControl(panel, 'DNS 策略'), policy.dns);
+      setSelectValue(fieldControl(panel, '未命中流量'), policy.unmatched);
       var fallback = fieldControl(panel, '回退') || fieldControl(panel, '未知网络回退');
-      if (fallback) setSelectContains(fallback, policy.fallback === 'company' ? '公司' : (policy.fallback === 'direct' ? '直连' : '阻断'));
+      setSelectValue(fallback, policy.fallback);
       var portal = panel.querySelector('input[aria-label$="门户认证"]');
       if (portal) portal.checked = !!policy.portal;
       var pause = panel.querySelector('input[aria-label*="暂停 DNS"]');
@@ -937,7 +954,7 @@ const liveScript = `<style>
     var card = button && button.closest('.card');
     if (!card) return;
     var mode = fieldControl(card, '出口模式');
-    if (mode) setSelectContains(mode, upstream.mode === 'always' ? '始终使用' : (upstream.mode === 'direct' ? '始终直连' : '自动'));
+    if (mode) setSelectValue(mode, upstream.mode || 'auto');
     var host = fieldControl(card, '代理地址');
     if (host) host.value = upstream.host || '';
     var port = fieldControl(card, '代理端口');
@@ -961,14 +978,50 @@ const liveScript = `<style>
       password.value = '';
       password.dataset.cleared = '1';
       button.textContent = '保存时清除密码';
+      markSectionEdited(button);
     });
   });
 
   var hydrated = false;
   var hydratedNodeKey = '';
+  var hydratedRevisions = {};
+  var dirtySections = {};
+  var editGen = {};
+  var hydrateSections = ['split', 'dns', 'bridge', 'upstream', 'sources'];
+  function sectionRevision(status, section){
+    return ((status && status.revisions) || {})[section] || '';
+  }
+  function sectionForElement(element){
+    if (!element || !element.closest) return '';
+    if (element.closest('#policy-domains, #policy-ips')) return 'split';
+    if (element.closest('[data-rule-view="sources"], [data-source-cat-panel], table.source-config')) return 'sources';
+    if (element.closest('[data-rule-view="policy"]')) return 'split';
+    if (element.closest('[data-dns-view="upstream"], .dns-toggle-row')) return 'dns';
+    if (element.closest('[data-bridge-policy]')) return 'bridge';
+    var card = element.closest('.card');
+    if (card && card.querySelector('[data-action="save-upstream"]')) return 'upstream';
+    return '';
+  }
+  function markSectionEdited(element){
+    var section = sectionForElement(element);
+    if (!section) return;
+    dirtySections[section] = true;
+    editGen[section] = (editGen[section] || 0) + 1;
+  }
+  document.addEventListener('input', function(event){ markSectionEdited(event.target); }, true);
+  document.addEventListener('change', function(event){ markSectionEdited(event.target); }, true);
   function nodeIdentity(node){
     node = node || {};
     return node.name || [node.protocol, node.server, node.port].join(':');
+  }
+  function hydrateSection(section, s){
+    switch (section) {
+    case 'split': hydratePolicy(); break;
+    case 'dns': hydrateDNS(s.dns); break;
+    case 'bridge': hydrateBridge(s.bridge); break;
+    case 'upstream': hydrateUpstream(s.upstream); break;
+    case 'sources': hydrateSources(s.sources); break;
+    }
   }
   function hydrateForms(s){
     // The service returns a last-good/default snapshot while config.json is
@@ -978,7 +1031,7 @@ const liveScript = `<style>
     var key = nodeIdentity(s.node);
     if (hydrated) {
       // Re-fill the node form when the active node changes (library switch
-      // or share-link import); the other forms keep their edits.
+      // or share-link import).
       if (key !== hydratedNodeKey) {
         try {
           hydrateNode(s.node);
@@ -987,6 +1040,20 @@ const liveScript = `<style>
           console.error('hydrate node', err);
         }
       }
+      // A section changed elsewhere (desktop GUI, CLI or another tab): refresh
+      // it from the status unless the user has unsaved edits in that section.
+      // Otherwise a save would send the newest revision with stale DOM values
+      // and silently revert the other editor.
+      hydrateSections.forEach(function(section){
+        var rev = sectionRevision(s, section);
+        if (!rev || rev === hydratedRevisions[section] || dirtySections[section]) return;
+        try {
+          hydrateSection(section, s);
+          hydratedRevisions[section] = rev;
+        } catch (err) {
+          console.error('hydrate ' + section, err);
+        }
+      });
       return;
     }
     try {
@@ -995,34 +1062,64 @@ const liveScript = `<style>
       hydrateDNS(s.dns);
       hydrateBridge(s.bridge);
       hydrateUpstream(s.upstream);
+      hydrateSources(s.sources);
       hydrated = true;
       hydratedNodeKey = key;
+      hydrateSections.forEach(function(section){
+        hydratedRevisions[section] = sectionRevision(s, section);
+      });
     } catch (err) {
       hydrated = false;
       console.error('hydrate forms', err);
     }
   }
   function seconds(text, fallback){
-    var n = parseInt(String(text || '').replace(/[^0-9]/g, ''), 10);
-    return isNaN(n) || n <= 0 ? fallback : n;
+    var match = String(text || '').match(/-?\d+(?:\.\d+)?/);
+    if (!match) return fallback;
+    var n = parseFloat(match[0]);
+    return !isFinite(n) || n <= 0 ? fallback : Math.round(n);
   }
   function revision(section){
     return ((STATUS && STATUS.revisions) || {})[section] || '';
   }
-  async function saveSection(section, next, applyNow, onSaved){
+  var saveChains = {};
+  async function doSaveSection(section, next, applyNow, onSaved, startGen){
     if (!STATUS || !hydrated) throw new Error('表单尚未加载真实状态，请刷新页面后再保存');
-    await api('/api/config/section', {section: section, revision: revision(section), data: next});
+    if (STATUS.backend_error || STATUS.last_error) throw new Error('后端不可用或配置不可读，已拒绝写入');
+    var result = await api('/api/config/section', {section: section, revision: revision(section), data: next});
+    if (result && result.revisions) {
+      STATUS.revisions = STATUS.revisions || {};
+      Object.keys(result.revisions).forEach(function(key){ STATUS.revisions[key] = result.revisions[key]; });
+      if (result.revisions[section]) hydratedRevisions[section] = result.revisions[section];
+    }
+    if ((editGen[section] || 0) === startGen) delete dirtySections[section];
+    if (Object.prototype.hasOwnProperty.call(STATUS, section)) STATUS[section] = next;
     if (onSaved) onSaved();
     if (applyNow) {
       if (confirm(APPLY_CONFIRM)) {
-        var result = await api('/api/apply', {});
-        notify(result.message || '已保存并应用');
+        var applied = await api('/api/apply', {});
+        notify(applied.message || '已保存并应用');
       } else {
         notify('已保存；尚未应用');
       }
     } else {
       notify('已保存；点击「应用变更」后生效');
     }
+  }
+  function saveSection(section, next, applyNow, onSaved){
+    // Serialize saves of one section: sibling buttons (保存 / 保存并应用 /
+    // multiple 保存并应用 on the DNS page) must see the revision returned by
+    // the previous save instead of racing with the same stale token.
+    var startGen = editGen[section] || 0;
+    var previous = saveChains[section] || Promise.resolve();
+    var task = previous.catch(function(){}).then(function(){
+      return doSaveSection(section, next, applyNow, onSaved, startGen);
+    });
+    var tail = task.then(function(){}, function(){});
+    saveChains[section] = tail;
+    return task.finally(function(){
+      if (saveChains[section] === tail) delete saveChains[section];
+    });
   }
   function nodeForm(){
     var node = clone(STATUS && STATUS.node);
@@ -1058,26 +1155,39 @@ const liveScript = `<style>
     notify((result.ok ? '节点已保存 · 引擎检查通过' : '节点已保存 · 引擎检查失败：' + (result.output || '')) + '\n点击「应用变更」后生效', result.ok ? '' : 'error');
   }
   var policyDrafts = {};
+  var policyBaseline = {};
+  function sameList(a, b){
+    if (a.length !== b.length) return false;
+    for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
   function readPolicyDraft(){
     var active = document.querySelector('.policy-action.active');
     if (!active) return;
-    policyDrafts[active.getAttribute('data-policy-action')] = {
-      domains: parseList(document.getElementById('policy-domains').value),
-      ips: parseList(document.getElementById('policy-ips').value)
-    };
+    var action = active.getAttribute('data-policy-action');
+    var domains = parseList(document.getElementById('policy-domains').value);
+    var ips = parseList(document.getElementById('policy-ips').value);
+    var base = policyBaseline[action];
+    if (base && sameList(base.domains, domains) && sameList(base.ips, ips)) {
+      delete policyDrafts[action];
+    } else {
+      policyDrafts[action] = {domains: domains, ips: ips};
+    }
   }
   function policyValues(action){
     var policy = (STATUS && STATUS.split && STATUS.split.policy) || {};
-    var draft = policyDrafts[action] || {};
+    var draft = policyDrafts[action];
+    if (draft) return {domains: draft.domains, ips: draft.ips};
     return {
-      domains: draft.domains || ((policy.domains && policy.domains[action]) || []),
-      ips: draft.ips || ((policy.ips && policy.ips[action]) || [])
+      domains: (policy.domains && policy.domains[action]) || [],
+      ips: (policy.ips && policy.ips[action]) || []
     };
   }
   function loadPolicyDraft(action){
     var values = policyValues(action);
     document.getElementById('policy-domains').value = values.domains.join('\n');
     document.getElementById('policy-ips').value = values.ips.join('\n');
+    policyBaseline[action] = {domains: values.domains.slice(), ips: values.ips.slice()};
   }
 
   async function savePolicyConfig(){
@@ -1086,11 +1196,16 @@ const liveScript = `<style>
     next.policy = next.policy || {};
     next.policy.domains = next.policy.domains || {};
     next.policy.ips = next.policy.ips || {};
+    // Overlay only actions whose textarea differs from what was last loaded;
+    // untouched actions keep the newest status values.
     Object.keys(policyDrafts).forEach(function(action){
       next.policy.domains[action] = policyDrafts[action].domains;
       next.policy.ips[action] = policyDrafts[action].ips;
     });
-    await saveSection('split', next, false);
+    await saveSection('split', next, false, function(){
+      policyDrafts = {};
+      policyBaseline = {};
+    });
   }
   function collectSourcesConfig(){
     var next = clone(STATUS && STATUS.sources);
@@ -1125,10 +1240,12 @@ const liveScript = `<style>
         var source = next.sources.find(function(item){ return item.category === category && item.name === name; });
         if (!source) source = next.sources.find(function(item){ return item.category === category && item.url === originalUrl; });
         if (!source) return;
-        source.url = url;
-        if (enabled) source.enabled = enabled.checked;
-        mark(urlInput, 'data-source-url', url);
-        if (enabled) mark(enabled, 'data-source-enabled', enabled.checked ? '1' : '0');
+        // Overlay only the field the user changed; leave an external edit to
+        // the other field (URL or enabled) intact.
+        if (urlChanged) source.url = url;
+        if (enabledChanged) source.enabled = enabled.checked;
+        if (urlChanged) mark(urlInput, 'data-source-url', url);
+        if (enabledChanged) mark(enabled, 'data-source-enabled', enabled.checked ? '1' : '0');
       });
     });
     return {
@@ -1166,8 +1283,8 @@ const liveScript = `<style>
       var toggle = block.querySelector('input[type=checkbox]');
       if (toggle) target.enabled = toggle.checked;
       if (key !== 'company') {
-        var type = fieldSelect(block, '类型');
-        if (type) target.type = dnsTypeValue(type);
+        var type = fieldControl(block, '类型');
+        if (type && type.value) target.type = type.value;
       }
       var address = fieldControl(block, '地址');
       if (address) target.address = address.value.trim();
@@ -1206,14 +1323,14 @@ const liveScript = `<style>
       if (!key) return;
       var policy = next.policies[key] || {};
       policy.mode = key;
-      var exit = fieldSelect(panel, '出口策略');
-      if (exit) policy.exit = exitValue(exit);
-      var dns = fieldSelect(panel, 'DNS 策略');
-      if (dns) policy.dns = dnsPolicyValue(dns);
-      var unmatched = fieldSelect(panel, '未命中流量');
-      if (unmatched) policy.unmatched = exitValue(unmatched);
-      var fallback = fieldSelect(panel, '回退') || fieldSelect(panel, '未知网络回退');
-      if (fallback) policy.fallback = exitValue(fallback);
+      var exit = fieldControl(panel, '出口策略');
+      if (exit && exit.value) policy.exit = exit.value;
+      var dns = fieldControl(panel, 'DNS 策略');
+      if (dns && dns.value) policy.dns = dns.value;
+      var unmatched = fieldControl(panel, '未命中流量');
+      if (unmatched && unmatched.value) policy.unmatched = unmatched.value;
+      var fallback = fieldControl(panel, '回退') || fieldControl(panel, '未知网络回退');
+      if (fallback && fallback.value) policy.fallback = fallback.value;
       var portal = panel.querySelector('input[aria-label$="门户认证"]');
       if (portal) policy.portal = portal.checked;
       var pause = panel.querySelector('input[aria-label*="暂停 DNS"]');
@@ -1235,10 +1352,8 @@ const liveScript = `<style>
     var card = button && button.closest('.card');
     if (!card) throw new Error('找不到上游出口表单');
     var next = clone(STATUS && STATUS.upstream);
-    var mode = fieldSelect(card, '出口模式');
-    if (mode.indexOf('自动') >= 0) next.mode = 'auto';
-    else if (mode.indexOf('始终使用') >= 0) next.mode = 'always';
-    else if (mode.indexOf('始终直连') >= 0) next.mode = 'direct';
+    var mode = fieldControl(card, '出口模式');
+    if (mode && mode.value) next.mode = mode.value;
     var host = fieldControl(card, '代理地址');
     if (host) next.host = host.value.trim();
     var portField = fieldControl(card, '代理端口');
