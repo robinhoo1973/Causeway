@@ -174,7 +174,7 @@ func ValidateBridge(bridge BridgeConfig) error {
 		if !mode.Valid() {
 			return fmt.Errorf("网络模式无效: %q", mode)
 		}
-		for _, exit := range []ExitPolicy{policy.Exit, policy.Unmatched} {
+		for _, exit := range []ExitPolicy{policy.Exit, policy.Unmatched, policy.Fallback} {
 			if exit != "" && !exit.Valid() {
 				return fmt.Errorf("%s 的出口策略无效: %q", mode, exit)
 			}
