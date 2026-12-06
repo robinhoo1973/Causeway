@@ -42,9 +42,10 @@ func (s *Service) UpdateSources(ctx context.Context) (string, error) {
 	}
 	defer s.sourcesMu.Unlock()
 	cfg := s.Config()
-	policy := cfg.Bridge.Policies[s.NetworkMode()]
+	mode := s.NetworkMode()
+	policy := cfg.Bridge.Policy(mode)
 	useProxy := false
-	if policy.Exit == core.ExitCompany && cfg.Upstream.Mode != "direct" {
+	if core.UpstreamInUse(cfg.Upstream, policy) {
 		if probe, err := s.ProbeUpstream(); err == nil && probe.OK {
 			useProxy = true
 		}
@@ -380,7 +381,7 @@ func sourceHTTPClient(up core.Upstream, useProxy bool) *http.Client {
 // upstreamProxyURL builds the proxy URL for the corporate upstream, keeping
 // its type (http or socks5) and credentials.
 func upstreamProxyURL(up core.Upstream) *url.URL {
-	if up.Host == "" || up.Port <= 0 {
+	if !up.Configured() {
 		return nil
 	}
 	scheme := "http"

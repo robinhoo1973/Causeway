@@ -25,7 +25,7 @@ func parseWindowsDNSBackup(content []byte) ([]windowsDNSEntry, error) {
 		}
 		entries = []windowsDNSEntry{single}
 	}
-	for index, entry := range entries {
+	for _, entry := range entries {
 		alias := entry.InterfaceAlias
 		if alias == "" || len(alias) > 256 || strings.IndexFunc(alias, unicode.IsControl) >= 0 {
 			return nil, fmt.Errorf("DNS 备份中的接口名无效: %q", alias)
@@ -35,7 +35,6 @@ func parseWindowsDNSBackup(content []byte) ([]windowsDNSEntry, error) {
 				return nil, fmt.Errorf("DNS 备份中的地址无效: %q", server)
 			}
 		}
-		entries[index] = entry
 	}
 	return entries, nil
 }

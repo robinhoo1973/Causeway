@@ -24,10 +24,7 @@ func BuildRuntimeConfig(cfg *Config, opts RuntimeOptions) (map[string]any, error
 	if opts.NetworkMode == "" {
 		opts.NetworkMode = NetworkOffice
 	}
-	policy := cfg.Bridge.Policies[opts.NetworkMode]
-	if policy.Mode == "" {
-		policy = DefaultBridgeConfig().Policies[opts.NetworkMode]
-	}
+	policy := cfg.Bridge.Policy(opts.NetworkMode)
 	if opts.StateDir == "" {
 		opts.StateDir = "/var/lib/causeway"
 	}
@@ -97,7 +94,7 @@ func buildOutbounds(cfg *Config, policy BridgePolicy, stateDir string) ([]any, s
 		map[string]any{"type": "direct", "tag": "direct"},
 	}
 	proxyTag := "corporate-proxy"
-	useProxy := policy.Exit == ExitCompany && cfg.Upstream.Mode != "direct" && cfg.Upstream.Host != "" && cfg.Upstream.Port > 0
+	useProxy := UpstreamInUse(cfg.Upstream, policy)
 	if useProxy {
 		upstream := map[string]any{
 			"type": "http", "tag": proxyTag,

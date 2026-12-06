@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"slices"
 	"sync"
@@ -58,8 +59,7 @@ type deployRecord struct {
 	Runtime   string            `json:"runtime_sha256"`
 	// Warning is set when a start had to fall back to the last good runtime
 	// because the saved config failed the engine check.
-	Warning   string    `json:"warning,omitempty"`
-	WarningAt time.Time `json:"warning_at,omitzero"`
+	Warning string `json:"warning,omitempty"`
 }
 
 // PublishResult reports what publishRuntime did.
@@ -157,7 +157,7 @@ func (s *Service) publishRuntime(fallback bool) (PublishResult, error) {
 		result.Changed, result.Fallback = changed, true
 		result.Warning = "已保存的配置未通过引擎检查，本次启动沿用上一份可用的运行配置：" + err.Error()
 		record, _ := s.readDeployRecord()
-		record.Warning, record.WarningAt = result.Warning, time.Now()
+		record.Warning = result.Warning
 		_ = s.writeDeployRecord(record)
 		return result, nil
 	}
@@ -173,7 +173,7 @@ func (s *Service) publishRuntime(fallback bool) (PublishResult, error) {
 	}
 	sum := sha256.Sum256(data)
 	record := deployRecord{AppliedAt: time.Now(), Mode: mode, Revisions: s.revisions(cfg, applySections, applyProjection), Runtime: hex.EncodeToString(sum[:])}
-	if previous, ok := s.readDeployRecord(); ok && previous.Runtime == record.Runtime && previous.Mode == record.Mode && maps2Equal(previous.Revisions, record.Revisions) && previous.Warning == "" {
+	if previous, ok := s.readDeployRecord(); ok && previous.Runtime == record.Runtime && previous.Mode == record.Mode && maps.Equal(previous.Revisions, record.Revisions) && previous.Warning == "" {
 		return result, nil
 	}
 	return result, s.writeDeployRecord(record)
@@ -320,18 +320,6 @@ func (s *Service) revisionKey() []byte {
 		_, _ = rand.Read(processRevisionKey)
 	})
 	return processRevisionKey
-}
-
-func maps2Equal(a, b map[string]string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for key, value := range a {
-		if b[key] != value {
-			return false
-		}
-	}
-	return true
 }
 
 // checkRevision rejects a save whose base revision is stale. An empty rev

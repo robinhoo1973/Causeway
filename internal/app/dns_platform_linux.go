@@ -137,13 +137,11 @@ func platformNameserver() string {
 	if err != nil {
 		return ""
 	}
-	for _, line := range strings.Split(string(data), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) >= 2 && fields[0] == "nameserver" {
-			return fields[1]
-		}
+	servers := resolvConfNameservers(data)
+	if len(servers) == 0 {
+		return ""
 	}
-	return ""
+	return servers[0]
 }
 
 // platformDNSRouted checks that the system resolver actually sends queries to

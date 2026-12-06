@@ -261,6 +261,11 @@ type Upstream struct {
 	IntervalSeconds int    `json:"interval_seconds,omitempty"`
 }
 
+// Configured reports whether the upstream has a usable host and port.
+func (u Upstream) Configured() bool {
+	return u.Host != "" && u.Port > 0
+}
+
 func DefaultUpstream() Upstream {
 	return Upstream{Mode: "auto", Type: "http", TimeoutSeconds: 3, IntervalSeconds: 90}
 }
@@ -282,6 +287,16 @@ type BridgePolicy struct {
 type BridgeConfig struct {
 	Policies map[NetworkMode]BridgePolicy `json:"policies"`
 	Trusted  map[NetworkMode][]string     `json:"trusted,omitempty"`
+}
+
+// Policy returns the stored policy for a mode, falling back to the default
+// when the mode key is absent or its Mode field is empty.
+func (b BridgeConfig) Policy(mode NetworkMode) BridgePolicy {
+	policy := b.Policies[mode]
+	if policy.Mode == "" {
+		policy = DefaultBridgeConfig().Policies[mode]
+	}
+	return policy
 }
 
 func DefaultBridgeConfig() BridgeConfig {
@@ -453,6 +468,12 @@ func DefaultLANGatewayConfig(dns DNSConfig) LANGatewayConfig {
 		NAT: "external", FailMode: "open",
 		DNS: LANGatewayDNS{Mode: "external", Endpoint: endpoint, Port: 53},
 	}
+}
+
+// UpstreamInUse reports whether the runtime will detour through the
+// corporate HTTP/SOCKS upstream for the given bridge policy.
+func UpstreamInUse(up Upstream, policy BridgePolicy) bool {
+	return policy.Exit == ExitCompany && !strings.EqualFold(up.Mode, "direct") && up.Configured()
 }
 
 type Config struct {

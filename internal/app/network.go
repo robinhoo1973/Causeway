@@ -307,16 +307,15 @@ var errUpstreamUnset = errors.New("上游代理未配置")
 
 func (s *Service) ProbeUpstream() (ProbeResult, error) {
 	cfg := s.Config()
-	outcome := probeUpstream(s.newProbeEnv(cfg), cfg.Upstream)
-	if errors.Is(outcome.err, errUpstreamUnset) {
-		return ProbeResult{}, outcome.err
+	if !cfg.Upstream.Configured() {
+		return ProbeResult{}, errUpstreamUnset
 	}
-	return outcome.ProbeResult, nil
+	return probeUpstream(s.newProbeEnv(cfg), cfg.Upstream).ProbeResult, nil
 }
 
 func probeUpstream(env probeEnv, up core.Upstream) probeOutcome {
 	start := time.Now()
-	if up.Host == "" || up.Port <= 0 {
+	if !up.Configured() {
 		return failedProbe(start, errUpstreamUnset, "")
 	}
 	timeout := time.Duration(up.TimeoutSeconds) * time.Second

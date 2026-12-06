@@ -57,6 +57,7 @@ type ServiceStatus struct {
 	Nodes            []core.NodeView         `json:"nodes"`
 	NodeConfigured   bool                    `json:"node_configured"`
 	Upstream         core.Upstream           `json:"upstream"`
+	UpstreamInUse    bool                    `json:"upstream_in_use"`
 	Split            core.SplitConfig        `json:"split"`
 	Bridge           core.BridgeConfig       `json:"bridge"`
 	NetworkMode      core.NetworkMode        `json:"network_mode"`
@@ -251,9 +252,25 @@ func (s *Service) update(mutate func(cfg *core.Config) error) error {
 
 func (s *Service) Status() ServiceStatus {
 	cfg, loadErr := s.snapshot()
+	bridge := cfg.Bridge
+	if loadErr == nil {
+		// Expose the policies the runtime actually uses: an entry saved
+		// without Mode falls back to the defaults for that network mode.
+		bridge.Policies = make(map[core.NetworkMode]core.BridgePolicy, len(cfg.Bridge.Policies))
+		for policyMode, policy := range cfg.Bridge.Policies {
+			if policy.Mode == "" {
+				policy = core.DefaultBridgeConfig().Policies[policyMode]
+			}
+			bridge.Policies[policyMode] = policy
+		}
+	}
 	engine := "embedded sing-box"
 	version := "sing-box " + dataplane.EmbeddedVersion
-	mode := s.NetworkMode()
+	networkState, networkErr := s.readNetworkState()
+	mode := core.NetworkOffice
+	if networkErr == nil {
+		mode = effectiveMode(networkState.Mode)
+	}
 	services := s.serviceStates()
 	lanStatus := langateway.Inspect(cfg.LANGateway, cfg.DNS)
 	if lanStatus.Enabled {
@@ -273,11 +290,13 @@ func (s *Service) Status() ServiceStatus {
 	if upstream.Password != "" {
 		upstream.Password = core.MaskedSecret
 	}
+	policy := bridge.Policy(mode)
+	upstreamInUse := core.UpstreamInUse(cfg.Upstream, policy)
 	status := ServiceStatus{
 		Version: appversion.Version, Build: appversion.BuildNumber(),
 		Platform: platform.Label(), Engine: engine, EngineVersion: version,
 		Node: cfg.Node.View(), Nodes: cfg.NodeViews(), NodeConfigured: cfg.Node.Server != "",
-		Upstream: upstream, Split: cfg.Split, Bridge: cfg.Bridge,
+		Upstream: upstream, UpstreamInUse: upstreamInUse, Split: cfg.Split, Bridge: bridge,
 		NetworkMode: mode, DNS: cfg.DNS, LANGateway: lanStatus, LANGatewayConfig: cfg.LANGateway,
 		Sources:     cfg.Sources,
 		Services:    services,
@@ -291,9 +310,9 @@ func (s *Service) Status() ServiceStatus {
 	}
 	deployed := s.deployState(cfg, mode)
 	status.Pending, status.AppliedAt, status.RunningMode, status.DeployWarning = deployed.Pending, deployed.AppliedAt, deployed.RunningMode, deployed.Warning
-	if state, err := s.readNetworkState(); err == nil {
-		status.Network = state
-		status.NetworkPinned = state.Pinned
+	if networkErr == nil {
+		status.Network = networkState
+		status.NetworkPinned = networkState.Pinned
 	}
 	status.Normalize()
 	return status
