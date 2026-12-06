@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Causeway · 界面演示</title>
+<title>Causeway · Web 控制台</title>
 <style>
   :root{
     --bg:#0b0e12;
@@ -92,10 +92,10 @@
   .window-title{flex:1;text-align:center;font-size:12px;color:#a9b6c5;letter-spacing:.3px}
   .admin-pill{
     display:inline-flex;align-items:center;gap:6px;
-    border:1px solid #3b4b44;background:#18241f;color:#9fe3c7;
+    border:1px solid var(--line);background:var(--panel-2);color:var(--muted);
     padding:3px 9px;border-radius:99px;font-size:10.5px;font-weight:600;letter-spacing:.3px;
   }
-  .admin-pill::before{content:"";width:5px;height:5px;border-radius:50%;background:var(--accent);box-shadow:0 0 8px var(--accent)}
+  .admin-pill::before{content:"";width:5px;height:5px;border-radius:50%;background:var(--faint);box-shadow:none}
   .app-body{display:grid;grid-template-columns:236px minmax(0,1fr);min-height:840px}
 
   .sidebar{display:flex;flex-direction:column;border-right:1px solid var(--line-soft);background:#0f141a;padding:14px 12px 12px}
@@ -242,6 +242,8 @@
 
   .test-ring{width:74px;height:74px;border-radius:50%;border:1px solid #2e5b4a;background:radial-gradient(circle at 50% 35%,#183226,#0f1d18);display:grid;place-items:center;flex:0 0 auto;box-shadow:0 0 0 5px rgba(88,211,165,.045)}
   .test-ring b{font-family:var(--mono);font-size:15px;color:#a9f2d2;letter-spacing:.08em}
+  .test-ring.idle{border-color:#2a3945;background:radial-gradient(circle at 50% 35%,#1a2129,#10151b);box-shadow:none}
+  .test-ring.idle b{color:var(--dim-strong)}
   .test-top{display:flex;gap:14px;align-items:center}
   .test-top h3{margin:0 0 3px;font-size:14px}
   .test-top p{margin:0;font-size:11px;color:var(--muted)}
@@ -548,6 +550,7 @@
   .protect .p-head .right{margin-left:auto}
   .protect p{margin:6px 0 0;font-size:10.1px;color:#7c9188;line-height:1.55}
   .protect .p-status{font-family:var(--mono);font-size:9.2px;color:#8fe5c3}
+  .protect .p-status.unverified{color:var(--dim-strong)}
   .protect.warn{border-color:#4b3d26;background:#1b1710}
   .protect.warn .p-status{color:#e5c58e}
   .dns-platform{width:100%;border-collapse:collapse;font-size:10.3px}
@@ -652,6 +655,38 @@
     .mode-grid{grid-template-columns:1fr}
     .search{margin-left:0;width:100%}
   }
+  /* Accessibility pass: AA contrast, visible focus, coarse-pointer targets,
+     reduced motion. Kept at the end so it overrides the dense dashboard scale. */
+  :root{--faint:#7d8a98;--dim:#8492a1;--dim-strong:#8b9aa9}
+  .field .hint,.mini-note,.legend,.activity small,.statusbar,.console .t,.nav-group-label,.eyebrow,.route-link span{color:var(--dim)!important}
+  input::placeholder,textarea::placeholder{color:var(--faint)!important;opacity:1}
+  .status-dot.idle{background:var(--faint)!important}
+  body table th{font-size:11px!important;color:var(--dim-strong)!important}
+  body table td{font-size:12px!important}
+  :focus-visible{outline:2px solid var(--accent)!important;outline-offset:2px}
+  .switch input:focus-visible + .track{outline:2px solid var(--accent);outline-offset:2px}
+  .statusbar{overflow-x:auto;white-space:nowrap}
+  @media (pointer:coarse){
+    .mini-btn,.reveal,.rm,.filter-chip,.btn,.nav-item,.rule-tab,.source-tab,.source-cat,.policy-action{min-height:44px;min-width:44px}
+    .input,.select,.textarea{min-height:44px}
+    .switch{width:44px;height:24px}
+    .switch .track{width:44px;height:24px}
+    .switch .track::after{width:18px;height:18px}
+    .switch input:checked + .track::after{transform:translateX(20px)}
+  }
+  @media (max-width:720px){
+    .demo-note{display:block!important}
+    input,select,textarea,.input,.select,.textarea,.url-input{font-size:16px!important}
+  }
+  /* Remaining dense-dashboard text: raise the floor to 11–12px and use the
+     accessible dim token. Values below were 3.3–4.2:1 at 9–10px. */
+  .card-head h2{font-size:16px!important}
+  .field > label,.field label,.input-row label{font-size:12px!important}
+  .summary small,.activity .t,.timeline .t,.trust-row .when,.test-cell span,
+  .editor-note,.fp .k,table.sources .dim,.demo-foot,.row-action{font-size:11px!important;color:var(--dim)!important}
+  @media (prefers-reduced-motion:reduce){
+    *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
+  }
 </style>
 </head>
 <body>
@@ -668,20 +703,20 @@
     </span>
     <div>
       <strong>Causeway</strong>
-      <span>跨平台网络通路控制台 · 界面演示</span>
+      <span>跨平台网络通路控制台 · Web 控制台</span>
     </div>
   </div>
-  <div class="demo-note">STATIC PROTOTYPE · 样例数据 · 无真实操作</div>
+  <div class="demo-note">演示模式 · 样例数据 · 仅部分实时</div>
 </header>
 
 <main>
 <!-- ============================================================ GUI -->
-<section class="view active" id="view-gui" aria-label="桌面 GUI 演示">
+<section class="view active" id="view-gui" aria-label="Causeway Web 控制台">
   <div class="app-window">
     <div class="titlebar">
       <span class="traffic" aria-hidden="true"><i></i><i></i><i></i></span>
       <span class="window-title">Causeway — 网络通路控制台</span>
-      <span class="admin-pill">管理员模式</span>
+      <span class="admin-pill">演示权限</span>
     </div>
 
     <div class="app-body">
@@ -739,7 +774,7 @@
                 <p>公司代理可达，Trojan 节点通过验证，分流规则已生效。浏览器与 CLI 的下一个连接会自动使用当前通路。</p>
               </div>
               <div class="head-actions">
-                <button type="button" class="btn ghost" data-action="test-all">测试全部</button>
+                <button type="button" class="btn ghost" data-action="test-all">测试节点</button>
                 <button type="button" class="btn primary" data-action="apply-rules">应用变更</button>
               </div>
             </div>
@@ -754,7 +789,7 @@
                   </div>
                   <div class="health">
                     <span class="state"><span class="status-dot ok"></span>运行正常</span>
-                    <span class="time">上次自检 10:41:26 · 87 ms</span>
+                    <span class="time">样例 · 尚未自检</span>
                   </div>
                 </div>
 
@@ -816,9 +851,9 @@
                 <div class="metric-sub">公司代理可达 · 直连探测阻断</div>
               </div>
               <div class="metric">
-                <div class="metric-top"><span>节点延迟</span><span class="pill ok">PASS</span></div>
-                <div class="metric-value">87 ms</div>
-                <div class="metric-sub">10:41 通过 · exit 203.0.113.42</div>
+                <div class="metric-top"><span>节点检查</span><span class="pill">未测试</span></div>
+                <div class="metric-value">—</div>
+                <div class="metric-sub">点击「测试节点」后显示引擎检查结果</div>
               </div>
             </div>
 
@@ -882,7 +917,7 @@
                 <div class="card-head"><h2>最近操作</h2><div class="right"><span class="faint" style="font-size:10px">守护进程审计</span></div></div>
                 <div class="card-body tight">
                   <ul class="activity">
-                    <li><span class="t">10:41</span><span class="dot ok"></span><span class="what">节点测试通过<small>PASS · 87 ms · tls 1.3</small></span></li>
+                    <li><span class="t">10:41</span><span class="dot ok"></span><span class="what">节点检查通过<small>引擎构建 · 未建立连接</small></span></li>
                     <li><span class="t">10:38</span><span class="dot ok"></span><span class="what">网络桥接切换为公司模式<small>proxy up / direct blocked</small></span></li>
                     <li><span class="t">10:32</span><span class="dot ok"></span><span class="what">应用分流规则<small>144 条 · 智能分流 · 无冲突</small></span></li>
                     <li><span class="t">09:15</span><span class="dot"></span><span class="what">系统启动，恢复上次状态<small>causeway-recover · PASS</small></span></li>
@@ -898,7 +933,7 @@
               <div>
                 <div class="eyebrow">节点配置</div>
                 <h1>导入、编辑并验证 Trojan 节点</h1>
-                <p>链接与密码只通过本机 IPC 通道 传给守护进程，不写入界面日志；所有保存前都会做真实连接测试。</p>
+                <p>链接与密码只通过本机 IPC 通道 传给守护进程，不写入界面日志；保存前只做引擎构建检查，不建立真实连接；连通性请在总览运行站点检测。</p>
               </div>
               <div class="head-actions"><button type="button" class="btn ghost" data-panel-jump="bridge">上游出口</button><button type="button" class="btn ghost" data-action="show-config">查看当前配置</button></div>
             </div>
@@ -970,20 +1005,20 @@
 
               <div>
                 <div class="card">
-                  <div class="card-head"><h2>连接测试</h2><div class="right"><span class="state-pill ok">PASS</span></div></div>
+                  <div class="card-head"><h2>连接测试</h2><div class="right"><span class="state-pill">未测试</span></div></div>
                   <div class="card-body">
                     <div class="test-top">
-                      <div class="test-ring"><b>PASS</b></div>
+                      <div class="test-ring idle"><b>未测试</b></div>
                       <div>
-                        <h3>节点可用</h3>
-                        <p>经公司 HTTP 代理建立 Trojan 连接，完成 HTTPS 请求。</p>
+                        <h3>尚未测试</h3>
+                        <p>运行检查只验证引擎能否构建配置，不建立真实连接。</p>
                       </div>
                     </div>
                     <div class="test-grid">
-                      <div class="test-cell"><span>延迟</span><b>87 ms</b></div>
-                      <div class="test-cell"><span>TLS</span><b>1.3 · 校验通过</b></div>
-                      <div class="test-cell"><span>出口 IP</span><b>203.0.113.42</b></div>
-                      <div class="test-cell"><span>HTTP</span><b>204 No Content</b></div>
+                      <div class="test-cell"><span>延迟</span><b>—</b></div>
+                      <div class="test-cell"><span>TLS</span><b>—</b></div>
+                      <div class="test-cell"><span>出口 IP</span><b>—</b></div>
+                      <div class="test-cell"><span>HTTP</span><b>—</b></div>
                     </div>
                     <div class="actions">
                       <button type="button" class="btn primary" data-action="test-node">重新测试</button>
@@ -1650,7 +1685,7 @@ weixin.qq.com</textarea>
                 <div class="card-body dns-hero">
                   <div>
                     <div class="eyebrow">接管状态</div>
-                    <div class="dns-big"><span class="status-dot ok"></span>DNS 接管中</div>
+                    <div class="dns-big"><span class="status-dot idle"></span>DNS 接管（样例）</div>
                     <p>系统 DNS 已指向 TUN；硬编码 53 与 DoT 由 TUN/防火墙拦截。公司内网域名仍走原 DNS，避免内部服务解析失败。</p>
                     <div class="dns-meta">
                       <span>TUN causeway0</span><span>dns_mode: hijack</span><span>strict_route: on</span><span>fail-closed: on</span>
@@ -1851,10 +1886,10 @@ weixin.qq.com</textarea>
             <!-- DNS PROTECT -->
             <div class="dns-view" data-dns-view="protect">
               <div class="protect-grid">
-                <div class="protect"><div class="p-head"><span class="status-dot ok"></span>53 端口拦截<span class="right p-status">PASS</span></div><p>TUN dns_mode=hijack 捕获 UDP/TCP 53；strict_route 阻止非 TUN 的 DNS 泄漏。</p></div>
-                <div class="protect"><div class="p-head"><span class="status-dot ok"></span>DoT 853 阻断<span class="right p-status">PASS</span></div><p>除引擎自身外丢弃 853；应用回落到系统 DNS，不能绕过接管。</p></div>
+                <div class="protect"><div class="p-head"><span class="status-dot idle"></span>53 端口拦截<span class="right p-status unverified">未验证</span></div><p>TUN dns_mode=hijack 捕获 UDP/TCP 53；strict_route 阻止非 TUN 的 DNS 泄漏。</p></div>
+                <div class="protect"><div class="p-head"><span class="status-dot idle"></span>DoT 853 阻断<span class="right p-status unverified">未验证</span></div><p>除引擎自身外丢弃 853；应用回落到系统 DNS，不能绕过接管。</p></div>
                 <div class="protect warn"><div class="p-head"><span class="status-dot warn"></span>DoH 处理<span class="right p-status">需关注</span></div><p>DoH 不可透明解密。禁用浏览器 Secure DNS；按 SNI/IP 阻断已知 DoH 服务。</p></div>
-                <div class="protect"><div class="p-head"><span class="status-dot ok"></span>本地例外<span class="right p-status">PASS</span></div><p>mDNS 5353、LLMNR 137/138、私有域名与原公司 DNS 不劫持。</p></div>
+                <div class="protect"><div class="p-head"><span class="status-dot idle"></span>本地例外<span class="right p-status unverified">未验证</span></div><p>mDNS 5353、LLMNR 137/138、私有域名与原公司 DNS 不劫持。</p></div>
               </div>
 
               <div class="dns-grid">
@@ -1862,7 +1897,7 @@ weixin.qq.com</textarea>
                   <div class="card-head"><h2>泄漏测试</h2><div class="right"><button type="button" class="btn ghost sm" data-action="leak-test">运行测试</button></div></div>
                   <div class="card-body">
                     <div class="leak-box">
-                      <div class="leak-head"><span class="status-dot ok"></span>PASS · 未发现 DNS 泄漏<span class="action-chip direct">安全</span></div>
+                      <div class="leak-head"><span class="status-dot idle"></span>未测试 · 请运行泄漏测试<span class="action-chip">未验证</span></div>
                       <p>系统 DNS 指向 TUN；未检测到非引擎的 53/853 出口；浏览器 DoH 已关闭；停止服务可恢复原 DNS。</p>
                       <div class="leak-detail">
                         <div>system dns: 172.19.0.2</div>
@@ -2040,7 +2075,7 @@ weixin.qq.com</textarea>
                 </div>
                 <div class="upstream-grid" style="grid-template-columns:1.4fr 1.4fr .7fr .7fr">
                   <div class="field"><label>用户名（可选）</label><input class="input mono" placeholder="留空不认证"></div>
-                  <div class="field"><label>密码（可选）</label><input class="input mono" type="password" placeholder="留空不认证"></div>
+                  <div class="field"><label>密码（可选）</label><input class="input mono" type="password" placeholder="留空保留当前密码"><button type="button" class="mini-btn" data-clear-upstream-password aria-label="清除已保存的上游密码">清除已保存密码</button></div>
                   <div class="field"><label>连接超时</label><input class="input mono" value="3s"></div>
                   <div class="field"><label>复核间隔</label><input class="input mono" value="90s"></div>
                 </div>
@@ -2115,7 +2150,7 @@ weixin.qq.com</textarea>
             </div>
 
             <div class="card">
-              <div class="card-head"><h2>系统服务</h2><div class="right"><span class="state-pill ok">全部正常</span></div></div>
+              <div class="card-head"><h2>系统服务</h2><div class="right"><span class="state-pill">样例状态</span></div></div>
               <div class="table-wrap">
                 <table class="services">
                   <thead><tr><th>服务</th><th>单元</th><th>状态</th><th>开机启动</th><th>端口 / 套接字</th><th></th></tr></thead>
@@ -2134,7 +2169,7 @@ weixin.qq.com</textarea>
               <div class="card-head"><h2>实时日志</h2><div class="right"><span class="mono faint" style="font-size:10px">journalctl -u causewayd -f</span></div></div>
               <div class="card-body tight">
                 <div class="console" aria-label="日志示例">
-                  <div class="ln"><span class="t">10:41:26</span> <span class="ok">INFO </span> node.test pass latency=87ms tls=1.3 exit=203.0.113.42</div>
+                  <div class="ln"><span class="t">10:41:26</span> <span class="ok">INFO </span> node.check rule=engine-build result=not-run</div>
                   <div class="ln"><span class="t">10:40:02</span> <span class="info">INFO </span> bridge.probe proxy=up direct=blocked mode=office stable=2</div>
                   <div class="ln"><span class="t">10:38:12</span> <span class="ok">INFO </span> bridge.switch unknown -&gt; office fw_table=causeway_bridge</div>
                   <div class="ln"><span class="t">10:32:44</span> <span class="ok">INFO </span> rules.apply entries=144 mode=smart digest=4c9f…a1e2</div>
@@ -2205,14 +2240,14 @@ weixin.qq.com</textarea>
   }
 
   var messages = {
-    'test-all': '演示：正在测试节点、分流与桥接…（不会发起真实连接）',
-    'test-node': '演示：节点测试 PASS · 87 ms · TLS 1.3',
+    'test-all': '演示：正在做节点引擎构建检查（不建立真实连接）',
+    'test-node': '演示：仅做引擎构建检查，不建立真实连接',
     'apply-rules': '演示：规则检查通过；应用流程会重启分流服务',
     'show-config': '演示：当前配置已遮蔽敏感字段',
     'reveal': '演示：真实界面需二次确认后短暂显示',
-    'import': '演示：链接解析通过；保存前会先跑真实连接测试',
+    'import': '演示：链接解析通过；保存前只做引擎构建检查',
     'paste': '演示：从剪贴板读取需要桌面环境授权',
-    'save-node': '演示：连接测试通过后才会原子保存并备份旧配置',
+    'save-node': '演示：引擎检查通过后才会保存并备份旧配置',
     'reset-node': '演示：表单已恢复为磁盘上的当前值',
     'copy-report': '演示：测试报告不含密码与完整链接',
     'stop-split': '演示：将先停止分流并恢复原网络路径',

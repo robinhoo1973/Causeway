@@ -170,6 +170,8 @@ func (s *Server) Handler() http.Handler {
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/status", s.status)
 	api.HandleFunc("POST /api/node/import", s.importNode)
+	api.HandleFunc("POST /api/node/save", s.saveNode)
+	api.HandleFunc("POST /api/config/section", s.saveSection)
 	api.HandleFunc("POST /api/node/test", s.testNode)
 	api.HandleFunc("POST /api/nodes/activate", s.activateNode)
 	api.HandleFunc("POST /api/lan/save", s.saveLAN)
@@ -275,6 +277,44 @@ func (s *Server) activateNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "node": view})
+}
+
+func (s *Server) saveNode(w http.ResponseWriter, r *http.Request) {
+	var payload struct {
+		Node core.Node `json:"node"`
+	}
+	if err := decodeJSON(r, &payload); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	view, err := s.svc.SaveNode(payload.Node)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "node": view})
+}
+
+func (s *Server) saveSection(w http.ResponseWriter, r *http.Request) {
+	var payload struct {
+		Section  string          `json:"section"`
+		Revision string          `json:"revision"`
+		Data     json.RawMessage `json:"data"`
+	}
+	if err := decodeJSON(r, &payload); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	data := strings.TrimSpace(string(payload.Data))
+	if payload.Section == "" || data == "" || data[0] != '{' {
+		writeError(w, http.StatusBadRequest, errors.New("section 和 data 不能为空"))
+		return
+	}
+	if err := s.svc.SaveSection(payload.Section, payload.Data, payload.Revision); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (s *Server) saveLAN(w http.ResponseWriter, r *http.Request) {
@@ -420,6 +460,8 @@ const liveScript = `<style>
     try { token = sessionStorage.getItem(TOKEN_KEY) || ''; } catch (e) {}
   }
   var authFailed = false;
+  var STATUS = null;
+  var a11yObserver = null;
 
   var toastHost = document.getElementById('toast');
   function notify(message, kind){
@@ -456,8 +498,7 @@ const liveScript = `<style>
     var response = await fetch(path, options);
     var data = await response.json().catch(function(){ return {}; });
     if (response.status === 401) {
-      authFailed = true;
-      setBanner(UNAUTH);
+      handleUnauthorized();
     }
     if (!response.ok) {
       var err = new Error(data.error || data.message || response.statusText || ('HTTP ' + response.status));
@@ -490,7 +531,7 @@ const liveScript = `<style>
   }
   var MODE_NAMES = {office:'公司', home:'家庭', hotel:'酒店', unknown:'未知'};
   function count(map, key){ return ((map && map[key]) || []).length; }
-  function upstreamActive(s){ return !!(s.upstream && s.upstream.host && s.upstream.mode !== 'direct'); }
+  function upstreamActive(s){ return !!s.upstream_in_use; }
 
   var rendered = false;
   function markOffline(title){
@@ -505,6 +546,7 @@ const liveScript = `<style>
 
   function render(s){
     rendered = true;
+    STATUS = s;
     if (s.backend_error) setBanner('特权后端不可用：' + s.backend_error + '\n请重新运行 causeway web 并完成管理员授权。');
     else if (s.last_error) setBanner('配置文件不可读，已拒绝写入与应用：' + s.last_error + '\n请修复配置文件或从备份恢复后刷新。');
     else setBanner('');
@@ -530,7 +572,7 @@ const liveScript = `<style>
     if (metrics[2]) {
       var mode = s.network_mode || 'unknown';
       setPill(el('.metric-top .pill', metrics[2]), mode !== 'unknown', MODE_NAMES[mode] || '未知');
-      setText(el('.metric-value', metrics[2]), mode.toUpperCase());
+      setText(el('.metric-value', metrics[2]), MODE_NAMES[mode] || mode);
       setText(el('.metric-sub', metrics[2]), '点击「重新探测」更新');
     }
     if (metrics[3]) {
@@ -627,6 +669,9 @@ const liveScript = `<style>
     var version = s.version ? ('v' + s.version + (s.build ? ' · build ' + s.build : '')) : '';
     setText(note, 'LIVE（部分接入）· 虚线按钮仅演示' + (version ? ' · ' + version : ''));
     renderNodes(s);
+    hydrateForms(s);
+    renderSources(s.sources);
+    enhanceA11y();
   }
 
   function renderNodes(s){
@@ -668,7 +713,664 @@ const liveScript = `<style>
 
   var APPLY_CONFIRM = '应用会先做引擎预检；通过后替换运行配置并重启数据面，网络会短暂中断。继续？';
   function leakIcon(status){ return status === 'fail' ? '✗' : (status === 'pass' ? '✓' : '？'); }
+
+  function clone(value){ return JSON.parse(JSON.stringify(value || {})); }
+  function parseList(text){
+    var seen = {};
+    return String(text || '').split(/[\n,]+/).map(function(item){ return item.trim(); }).filter(function(item){
+      if (!item || seen[item]) return false;
+      seen[item] = true;
+      return true;
+    });
+  }
+  function plainLabel(value){
+    return String(value || '').trim().replace(/（.*$/, '').replace(/\(.*$/, '');
+  }
+  function fieldControl(root, label){
+    if (!root) return null;
+    var fields = root.querySelectorAll('.field');
+    var want = plainLabel(label);
+    for (var i = 0; i < fields.length; i++) {
+      var text = fields[i].querySelector('label');
+      if (!text) continue;
+      if (plainLabel(text.textContent) === want) return fields[i].querySelector('input,select,textarea');
+    }
+    return null;
+  }
+  function fieldValue(root, label){
+    var control = fieldControl(root, label);
+    return control ? control.value.trim() : '';
+  }
+  function fieldSelect(root, label){ return fieldValue(root, label); }
+  function exitValue(text){
+    if (text.indexOf('直连') >= 0) return 'direct';
+    if (text.indexOf('阻断') >= 0 || text.indexOf('保持') >= 0) return 'block';
+    return 'company';
+  }
+  function dnsPolicyValue(text){
+    if (text.indexOf('门户') >= 0) return 'portal';
+    if (text.indexOf('DHCP') >= 0) return 'dhcp';
+    if (text.indexOf('原') >= 0) return 'company';
+    if (text.indexOf('国内') >= 0) return 'domestic';
+    if (text.indexOf('远端') >= 0) return 'remote';
+    return 'block';
+  }
+  function dnsTypeValue(text){
+    if (text === 'DoH' || text === 'https') return 'https';
+    if (text === 'DoT' || text === 'tls') return 'tls';
+    return 'udp';
+  }
+  function dnsTypeLabel(type){
+    if (type === 'https') return 'DoH';
+    if (type === 'tls') return 'DoT';
+    return 'UDP';
+  }
+  function setValue(id, value){
+    var control = document.getElementById(id);
+    if (control) control.value = value == null ? '' : String(value);
+  }
+  function setSelectContains(control, text){
+    if (!control) return;
+    for (var i = 0; i < control.options.length; i++) {
+      if (control.options[i].textContent.indexOf(text) >= 0) { control.value = control.options[i].value; return; }
+    }
+  }
+  function setSwitch(row, checked){
+    var input = row && row.querySelector('input[type=checkbox]');
+    if (input) input.checked = !!checked;
+  }
+  function hydrateNode(node){
+    node = node || {};
+    setValue('server', node.server);
+    setValue('port', node.port || '');
+    setValue('sni', node.tls && node.tls.server_name);
+    setValue('host', node.transport && node.transport.host);
+    setValue('path', node.transport && node.transport.path);
+    setValue('alpn', (node.tls && node.tls.alpn || []).join(','));
+    var password = document.getElementById('password');
+    if (password) { password.value = ''; password.placeholder = '已保存，留空保留当前密码'; }
+    var fingerprint = document.getElementById('fingerprint');
+    if (fingerprint) {
+      fingerprint.value = (node.tls && node.tls.fingerprint) || 'none';
+      if (fingerprint.value !== ((node.tls && node.tls.fingerprint) || 'none')) {
+        var option = document.createElement('option');
+        option.textContent = (node.tls && node.tls.fingerprint) || 'none';
+        fingerprint.appendChild(option);
+        fingerprint.value = option.textContent;
+      }
+    }
+    var transport = (node.transport && node.transport.type) || 'tcp';
+    document.querySelectorAll('.seg-field button').forEach(function(button){
+      var value = button.textContent.trim().replace('http/2', 'http');
+      button.classList.toggle('active', value === transport);
+    });
+    var early = document.getElementById('early');
+    if (early) early.value = String((node.transport && node.transport.early_data) || 0);
+  }
+  function hydratePolicy(){
+    var active = document.querySelector('.policy-action.active');
+    loadPolicyDraft(active ? active.getAttribute('data-policy-action') : 'proxy');
+  }
+  var sourceSignature = '';
+  function renderSources(sources){
+    var list = (sources && sources.sources) || [];
+    var updateTime = document.querySelector('input[aria-label="更新时间"]');
+    if (updateTime && sources && sources.update_time && updateTime.getAttribute('data-source-default') === null) {
+      updateTime.value = sources.update_time;
+      updateTime.setAttribute('data-source-default', updateTime.value);
+    }
+    var signature = JSON.stringify(list.map(function(item){ return [item.category, item.name, item.url, item.enabled]; }));
+    if (signature === sourceSignature) return;
+    var active = document.activeElement;
+    if (active && active.closest && active.closest('table.source-config')) return;
+    sourceSignature = signature;
+    document.querySelectorAll('[data-source-cat-panel]').forEach(function(panel){
+      var category = panel.getAttribute('data-source-cat-panel');
+      var tbody = panel.querySelector('table.source-config tbody');
+      if (!tbody) return;
+      tbody.textContent = '';
+      var rows = list.filter(function(item){ return item.category === category; });
+      if (!rows.length) {
+        var empty = document.createElement('tr');
+        var cell = document.createElement('td');
+        cell.colSpan = 5;
+        cell.className = 'fmt';
+        cell.textContent = '暂无数据源';
+        empty.appendChild(cell);
+        tbody.appendChild(empty);
+        return;
+      }
+      rows.forEach(function(source){
+        var row = document.createElement('tr');
+        var checkCell = document.createElement('td');
+        var check = document.createElement('input');
+        check.type = 'checkbox';
+        check.checked = !!source.enabled;
+        check.setAttribute('aria-label', '启用 ' + (source.name || source.url));
+        check.setAttribute('data-source-enabled', source.enabled ? '1' : '0');
+        checkCell.appendChild(check);
+        row.appendChild(checkCell);
+
+        var nameCell = document.createElement('td');
+        nameCell.className = 'src-name';
+        nameCell.textContent = source.name || source.url || '';
+        row.appendChild(nameCell);
+
+        var urlCell = document.createElement('td');
+        var input = document.createElement('input');
+        input.className = 'url-input';
+        input.value = source.url || '';
+        input.setAttribute('aria-label', (source.name || '源') + ' URL');
+        input.setAttribute('data-source-url', source.url || '');
+        urlCell.appendChild(input);
+        row.appendChild(urlCell);
+
+        var formatCell = document.createElement('td');
+        formatCell.className = 'fmt';
+        formatCell.textContent = source.format || '';
+        row.appendChild(formatCell);
+
+        var statusCell = document.createElement('td');
+        statusCell.className = (source.status === 'ready' || source.status === 'unchanged') ? 'ok' : 'fmt';
+        statusCell.textContent = source.status || source.error || '未下载';
+        row.appendChild(statusCell);
+        tbody.appendChild(row);
+      });
+    });
+  }
+  function hydrateDNS(dns){
+    dns = dns || {};
+    var keys = ['domestic', 'remote', 'bootstrap', 'company'];
+    document.querySelectorAll('[data-dns-view="upstream"] .dns-upstream').forEach(function(block, index){
+      var key = keys[index];
+      if (!key || !dns[key]) return;
+      var up = dns[key];
+      setSwitch(block, up.enabled);
+      var type = fieldControl(block, '类型');
+      if (type) setSelectContains(type, dnsTypeLabel(up.type));
+      var address = fieldControl(block, '地址');
+      if (address) address.value = up.address || '';
+      var detour = fieldControl(block, 'Detour');
+      if (detour) detour.value = up.detour || '';
+      var bootstrap = fieldControl(block, 'Bootstrap');
+      if (bootstrap) bootstrap.value = up.bootstrap || '';
+    });
+    var strategy = fieldControl(document.querySelector('[data-dns-view="upstream"] .dns-options'), '策略');
+    if (strategy && dns.strategy) strategy.value = dns.strategy;
+    function setRow(label, value){
+      var row = Array.prototype.find.call(document.querySelectorAll('.dns-toggle-row'), function(item){ return item.textContent.indexOf(label) >= 0; });
+      setSwitch(row, value);
+    }
+    setRow('IPv6 解析', dns.ipv6);
+    setRow('FakeIP', dns.fakeip);
+    setRow('DNS 缓存', dns.cache);
+    setRow('失败关闭', dns.fail_closed);
+  }
+  function hydrateBridge(bridge){
+    bridge = bridge || {};
+    document.querySelectorAll('.bridge-policy-panel').forEach(function(panel){
+      var key = panel.getAttribute('data-bridge-policy');
+      var policy = (bridge.policies || {})[key];
+      if (!policy) return;
+      setSelectContains(fieldControl(panel, '出口策略'), policy.exit === 'company' ? '公司' : (policy.exit === 'direct' ? '直连' : '阻断'));
+      setSelectContains(fieldControl(panel, 'DNS 策略'), policy.dns === 'portal' ? '门户' : (policy.dns === 'domestic' ? '国内' : (policy.dns === 'remote' ? '远端' : (policy.dns === 'dhcp' ? 'DHCP' : (policy.dns === 'company' ? '原' : '阻断')))));
+      setSelectContains(fieldControl(panel, '未命中流量'), policy.unmatched === 'company' ? '代理' : (policy.unmatched === 'direct' ? '直连' : '阻断'));
+      var fallback = fieldControl(panel, '回退') || fieldControl(panel, '未知网络回退');
+      if (fallback) setSelectContains(fallback, policy.fallback === 'company' ? '公司' : (policy.fallback === 'direct' ? '直连' : '阻断'));
+      var portal = panel.querySelector('input[aria-label$="门户认证"]');
+      if (portal) portal.checked = !!policy.portal;
+      var pause = panel.querySelector('input[aria-label*="暂停 DNS"]');
+      if (pause) pause.checked = !!policy.pause_dns_before_auth;
+      var block = panel.querySelector('input[aria-label*="禁止回退"]');
+      if (block) block.checked = !!policy.block_company_fallback;
+      var trust = panel.querySelector('input[aria-label*="自动信任"]');
+      if (trust) trust.checked = !!policy.auto_trust;
+      var override = panel.querySelector('input[aria-label*="允许覆盖"]');
+      if (override) override.checked = !!policy.allow_override;
+      var domains = fieldControl(panel, '门户域名放行');
+      if (domains) domains.value = (policy.portal_domains || []).join(', ');
+    });
+  }
+  function hydrateUpstream(upstream){
+    upstream = upstream || {};
+    var button = document.querySelector('[data-action="save-upstream"]');
+    var card = button && button.closest('.card');
+    if (!card) return;
+    var mode = fieldControl(card, '出口模式');
+    if (mode) setSelectContains(mode, upstream.mode === 'always' ? '始终使用' : (upstream.mode === 'direct' ? '始终直连' : '自动'));
+    var host = fieldControl(card, '代理地址');
+    if (host) host.value = upstream.host || '';
+    var port = fieldControl(card, '代理端口');
+    if (port) port.value = upstream.port || '';
+    var probe = fieldControl(card, '探测 URL');
+    if (probe) probe.value = upstream.probe_url || '';
+    var user = fieldControl(card, '用户名（可选）');
+    if (user) user.value = upstream.username || '';
+    var password = card.querySelector('input[type=password]');
+    if (password) { password.value = ''; delete password.dataset.cleared; }
+    var timeout = fieldControl(card, '连接超时');
+    if (timeout) timeout.value = (upstream.timeout_seconds || 3) + 's';
+    var interval = fieldControl(card, '复核间隔');
+    if (interval) interval.value = (upstream.interval_seconds || 90) + 's';
+  }
+  document.querySelectorAll('[data-clear-upstream-password]').forEach(function(button){
+    button.addEventListener('click', function(){
+      var card = button.closest('.card');
+      var password = card && card.querySelector('input[type=password]');
+      if (!password) return;
+      password.value = '';
+      password.dataset.cleared = '1';
+      button.textContent = '保存时清除密码';
+    });
+  });
+
+  var hydrated = false;
+  var hydratedNodeKey = '';
+  function nodeIdentity(node){
+    node = node || {};
+    return node.name || [node.protocol, node.server, node.port].join(':');
+  }
+  function hydrateForms(s){
+    // The service returns a last-good/default snapshot while config.json is
+    // unreadable; latching those values would overwrite the real config once
+    // it is fixed, so wait for a clean status.
+    if (s.backend_error || s.last_error) return;
+    var key = nodeIdentity(s.node);
+    if (hydrated) {
+      // Re-fill the node form when the active node changes (library switch
+      // or share-link import); the other forms keep their edits.
+      if (key !== hydratedNodeKey) {
+        try {
+          hydrateNode(s.node);
+          hydratedNodeKey = key;
+        } catch (err) {
+          console.error('hydrate node', err);
+        }
+      }
+      return;
+    }
+    try {
+      hydrateNode(s.node);
+      hydratePolicy();
+      hydrateDNS(s.dns);
+      hydrateBridge(s.bridge);
+      hydrateUpstream(s.upstream);
+      hydrated = true;
+      hydratedNodeKey = key;
+    } catch (err) {
+      hydrated = false;
+      console.error('hydrate forms', err);
+    }
+  }
+  function seconds(text, fallback){
+    var n = parseInt(String(text || '').replace(/[^0-9]/g, ''), 10);
+    return isNaN(n) || n <= 0 ? fallback : n;
+  }
+  function revision(section){
+    return ((STATUS && STATUS.revisions) || {})[section] || '';
+  }
+  async function saveSection(section, next, applyNow, onSaved){
+    if (!STATUS || !hydrated) throw new Error('表单尚未加载真实状态，请刷新页面后再保存');
+    await api('/api/config/section', {section: section, revision: revision(section), data: next});
+    if (onSaved) onSaved();
+    if (applyNow) {
+      if (confirm(APPLY_CONFIRM)) {
+        var result = await api('/api/apply', {});
+        notify(result.message || '已保存并应用');
+      } else {
+        notify('已保存；尚未应用');
+      }
+    } else {
+      notify('已保存；点击「应用变更」后生效');
+    }
+  }
+  function nodeForm(){
+    var node = clone(STATUS && STATUS.node);
+    node.protocol = node.protocol || 'trojan';
+    node.server = fieldValue(document, '服务器') || document.getElementById('server').value.trim();
+    node.port = parseInt(document.getElementById('port').value, 10) || 0;
+    var password = document.getElementById('password').value;
+    if (password) node.password = password;
+    var transport = document.querySelector('.seg-field button.active');
+    node.transport = node.transport || {};
+    node.transport.type = transport ? transport.textContent.trim().replace('http/2', 'http') : (node.transport.type || 'tcp');
+    node.transport.host = document.getElementById('host').value.trim();
+    node.transport.path = document.getElementById('path').value.trim();
+    var early = document.getElementById('early');
+    if (early) {
+      var earlyData = parseInt(early.value, 10);
+      node.transport.early_data = isNaN(earlyData) || earlyData < 0 ? 0 : earlyData;
+    }
+    node.tls = node.tls || {};
+    node.tls.server_name = document.getElementById('sni').value.trim();
+    node.tls.fingerprint = document.getElementById('fingerprint').value;
+    if (node.tls.fingerprint === 'none') node.tls.fingerprint = '';
+    node.tls.alpn = parseList(document.getElementById('alpn').value);
+    return node;
+  }
+  async function saveNodeConfig(){
+    if (!STATUS || !hydrated) throw new Error('表单尚未加载真实状态，请刷新页面后再保存');
+    if (STATUS.backend_error || STATUS.last_error) throw new Error('后端不可用或配置不可读，已拒绝写入');
+    var node = nodeForm();
+    if (!node.server || !node.port) throw new Error('服务器与端口不能为空');
+    await api('/api/node/save', {node: node});
+    var result = await api('/api/node/test', {});
+    notify((result.ok ? '节点已保存 · 引擎检查通过' : '节点已保存 · 引擎检查失败：' + (result.output || '')) + '\n点击「应用变更」后生效', result.ok ? '' : 'error');
+  }
+  var policyDrafts = {};
+  function readPolicyDraft(){
+    var active = document.querySelector('.policy-action.active');
+    if (!active) return;
+    policyDrafts[active.getAttribute('data-policy-action')] = {
+      domains: parseList(document.getElementById('policy-domains').value),
+      ips: parseList(document.getElementById('policy-ips').value)
+    };
+  }
+  function policyValues(action){
+    var policy = (STATUS && STATUS.split && STATUS.split.policy) || {};
+    var draft = policyDrafts[action] || {};
+    return {
+      domains: draft.domains || ((policy.domains && policy.domains[action]) || []),
+      ips: draft.ips || ((policy.ips && policy.ips[action]) || [])
+    };
+  }
+  function loadPolicyDraft(action){
+    var values = policyValues(action);
+    document.getElementById('policy-domains').value = values.domains.join('\n');
+    document.getElementById('policy-ips').value = values.ips.join('\n');
+  }
+
+  async function savePolicyConfig(){
+    readPolicyDraft();
+    var next = clone(STATUS && STATUS.split);
+    next.policy = next.policy || {};
+    next.policy.domains = next.policy.domains || {};
+    next.policy.ips = next.policy.ips || {};
+    Object.keys(policyDrafts).forEach(function(action){
+      next.policy.domains[action] = policyDrafts[action].domains;
+      next.policy.ips[action] = policyDrafts[action].ips;
+    });
+    await saveSection('split', next, false);
+  }
+  function collectSourcesConfig(){
+    var next = clone(STATUS && STATUS.sources);
+    next.sources = next.sources || [];
+    var saved = [];
+    function mark(input, attr, value){
+      saved.push({input: input, attr: attr, value: value});
+    }
+    var updateTime = document.querySelector('input[aria-label="更新时间"]');
+    if (updateTime) {
+      var originalTime = updateTime.getAttribute('data-source-default');
+      var value = updateTime.value.trim();
+      if (originalTime === null || value !== originalTime) {
+        next.update_time = value;
+        mark(updateTime, 'data-source-default', value);
+      }
+    }
+    document.querySelectorAll('[data-source-cat-panel]').forEach(function(panel){
+      var category = panel.getAttribute('data-source-cat-panel');
+      panel.querySelectorAll('table.source-config tbody tr').forEach(function(row){
+        var nameEl = row.querySelector('.src-name');
+        var urlInput = row.querySelector('.url-input');
+        var enabled = row.querySelector('input[type=checkbox]');
+        if (!nameEl || !urlInput) return;
+        var url = urlInput.value.trim();
+        var originalUrl = urlInput.getAttribute('data-source-url');
+        var originalEnabled = enabled ? enabled.getAttribute('data-source-enabled') : null;
+        var urlChanged = originalUrl !== null && url !== originalUrl;
+        var enabledChanged = !!enabled && originalEnabled !== null && enabled.checked !== (originalEnabled === '1');
+        if (!urlChanged && !enabledChanged) return; // this row was not edited
+        var name = nameEl.textContent.trim();
+        var source = next.sources.find(function(item){ return item.category === category && item.name === name; });
+        if (!source) source = next.sources.find(function(item){ return item.category === category && item.url === originalUrl; });
+        if (!source) return;
+        source.url = url;
+        if (enabled) source.enabled = enabled.checked;
+        mark(urlInput, 'data-source-url', url);
+        if (enabled) mark(enabled, 'data-source-enabled', enabled.checked ? '1' : '0');
+      });
+    });
+    return {
+      next: next,
+      commit: function(){
+        // Only advance the hydrated baseline after the section was saved, so
+        // a rejected save can be retried with the same edit.
+        saved.forEach(function(item){ item.input.setAttribute(item.attr, item.value); });
+      }
+    };
+  }
+  async function saveSourcesConfig(applyNow){
+    var payload = collectSourcesConfig();
+    await saveSection('sources', payload.next, applyNow, payload.commit);
+  }
+  async function addSource(){
+    var input = document.getElementById('source-url');
+    var url = input.value.trim();
+    if (!/^https:\/\//i.test(url)) throw new Error('必须是 HTTPS URL');
+    var category = (document.querySelector('.source-cat.active') || {}).getAttribute
+      ? document.querySelector('.source-cat.active').getAttribute('data-source-cat') : 'chnlist';
+    var payload = collectSourcesConfig();
+    payload.next.sources.push({category: category, name: url, url: url, enabled: true, status: '未下载'});
+    input.value = '';
+    await saveSection('sources', payload.next, false, payload.commit);
+  }
+  function collectDNS(){
+    var next = clone(STATUS && STATUS.dns);
+    var keys = ['domestic', 'remote', 'bootstrap', 'company'];
+    document.querySelectorAll('[data-dns-view="upstream"] .dns-upstream').forEach(function(block, index){
+      var key = keys[index];
+      if (!key) return;
+      var target = next[key] || {};
+      target.tag = target.tag || key;
+      var toggle = block.querySelector('input[type=checkbox]');
+      if (toggle) target.enabled = toggle.checked;
+      if (key !== 'company') {
+        var type = fieldSelect(block, '类型');
+        if (type) target.type = dnsTypeValue(type);
+      }
+      var address = fieldControl(block, '地址');
+      if (address) target.address = address.value.trim();
+      var detour = fieldControl(block, 'Detour');
+      if (detour) target.detour = detour.value.trim();
+      var bootstrap = fieldControl(block, 'Bootstrap');
+      if (bootstrap) target.bootstrap = bootstrap.value.trim();
+      if (!target.address) target.enabled = false;
+      next[key] = target;
+    });
+    var options = document.querySelector('[data-dns-view="upstream"] .dns-options');
+    var strategy = fieldSelect(options, '策略');
+    if (strategy) next.strategy = strategy;
+    function toggleValue(label){
+      var row = Array.prototype.find.call(document.querySelectorAll('.dns-toggle-row'), function(item){ return item.textContent.indexOf(label) >= 0; });
+      var input = row && row.querySelector('input[type=checkbox]');
+      return input ? input.checked : undefined;
+    }
+    [['IPv6 解析','ipv6'], ['FakeIP','fakeip'], ['DNS 缓存','cache'], ['失败关闭','fail_closed'],
+     ['DoT','block_dot'], ['DoH','block_known_doh'], ['门户','portal_bypass'], ['严格路由','strict_route']].forEach(function(pair){
+      var value = toggleValue(pair[0]);
+      if (value !== undefined) next[pair[1]] = value;
+    });
+    return next;
+  }
+  async function saveDNSConfig(applyNow){
+    await saveSection('dns', collectDNS(), applyNow);
+  }
+  async function saveBridgePolicy(){
+    var panels = document.querySelectorAll('.bridge-policy-panel');
+    if (!panels.length) throw new Error('请选择一个网络模式');
+    var next = clone(STATUS && STATUS.bridge);
+    next.policies = next.policies || {};
+    panels.forEach(function(panel){
+      var key = panel.getAttribute('data-bridge-policy');
+      if (!key) return;
+      var policy = next.policies[key] || {};
+      policy.mode = key;
+      var exit = fieldSelect(panel, '出口策略');
+      if (exit) policy.exit = exitValue(exit);
+      var dns = fieldSelect(panel, 'DNS 策略');
+      if (dns) policy.dns = dnsPolicyValue(dns);
+      var unmatched = fieldSelect(panel, '未命中流量');
+      if (unmatched) policy.unmatched = exitValue(unmatched);
+      var fallback = fieldSelect(panel, '回退') || fieldSelect(panel, '未知网络回退');
+      if (fallback) policy.fallback = exitValue(fallback);
+      var portal = panel.querySelector('input[aria-label$="门户认证"]');
+      if (portal) policy.portal = portal.checked;
+      var pause = panel.querySelector('input[aria-label*="暂停 DNS"]');
+      if (pause) policy.pause_dns_before_auth = pause.checked;
+      var block = panel.querySelector('input[aria-label*="禁止回退"]');
+      if (block) policy.block_company_fallback = block.checked;
+      var autoTrust = panel.querySelector('input[aria-label*="自动信任"]');
+      if (autoTrust) policy.auto_trust = autoTrust.checked;
+      var override = panel.querySelector('input[aria-label*="允许覆盖"]');
+      if (override) policy.allow_override = override.checked;
+      var domains = fieldControl(panel, '门户域名放行');
+      if (domains) policy.portal_domains = parseList(domains.value);
+      next.policies[key] = policy;
+    });
+    await saveSection('bridge', next, false);
+  }
+  async function saveUpstreamConfig(){
+    var button = document.querySelector('[data-action="save-upstream"]');
+    var card = button && button.closest('.card');
+    if (!card) throw new Error('找不到上游出口表单');
+    var next = clone(STATUS && STATUS.upstream);
+    var mode = fieldSelect(card, '出口模式');
+    if (mode.indexOf('自动') >= 0) next.mode = 'auto';
+    else if (mode.indexOf('始终使用') >= 0) next.mode = 'always';
+    else if (mode.indexOf('始终直连') >= 0) next.mode = 'direct';
+    var host = fieldControl(card, '代理地址');
+    if (host) next.host = host.value.trim();
+    var portField = fieldControl(card, '代理端口');
+    if (portField) {
+      var port = parseInt(portField.value, 10);
+      next.port = isNaN(port) || port < 0 ? 0 : port;
+    }
+    var probe = fieldControl(card, '探测 URL');
+    if (probe) next.probe_url = probe.value.trim();
+    var user = fieldControl(card, '用户名（可选）');
+    if (user) next.username = user.value.trim();
+    var password = card.querySelector('input[type=password]');
+    if (password && password.value) next.password = password.value;
+    else if (password && password.dataset.cleared === '1') next.password = '';
+    next.timeout_seconds = seconds(fieldValue(card, '连接超时'), next.timeout_seconds || 3);
+    next.interval_seconds = seconds(fieldValue(card, '复核间隔'), next.interval_seconds || 90);
+    await saveSection('upstream', next, false);
+  }
+
+  document.addEventListener('click', function(event){
+    var target = event.target.closest ? event.target.closest('.policy-action') : null;
+    if (!target) return;
+    readPolicyDraft();
+    var action = target.getAttribute('data-policy-action');
+    setTimeout(function(){ loadPolicyDraft(action); }, 0);
+  }, true);
+
+  function enhanceA11y(){
+    if (enhanceA11y.done) return;
+    enhanceA11y.done = true;
+    var sidebar = document.querySelector('.sidebar');
+    if (sidebar) {
+      sidebar.setAttribute('role', 'navigation');
+      sidebar.setAttribute('aria-label', '主导航');
+    }
+    document.querySelectorAll('.nav-item[data-panel]').forEach(function(item){
+      if (!item.getAttribute('aria-label')) item.setAttribute('aria-label', item.textContent.trim().replace(/\s+/g, ' '));
+      if (item.classList.contains('active')) item.setAttribute('aria-current', 'page');
+    });
+    var uid = 0;
+    document.querySelectorAll('.field').forEach(function(field){
+      var label = field.querySelector('label');
+      var control = field.querySelector('input,select,textarea');
+      if (!label || !control) return;
+      if (!control.id) { uid++; control.id = 'auto-field-' + uid; }
+      if (!label.htmlFor) label.htmlFor = control.id;
+    });
+    var deadBridge = ['未命中流量', '回退', '未知网络回退', '门户认证', '认证前暂停 DNS 接管', '禁止回退公司代理', '自动信任', '允许覆盖', '信任要求', '审计'];
+    document.querySelectorAll('.upstream-grid .field > label').forEach(function(label){
+      if (label.textContent.trim() === '探测 URL') label.textContent += '（当前仅保存）';
+    });
+    document.querySelectorAll('.bridge-policy-panel .field > label').forEach(function(label){
+      var text = label.textContent.trim().replace(/（尚未生效）$/, '');
+      if (deadBridge.indexOf(text) >= 0 && label.textContent.indexOf('尚未生效') < 0) label.textContent += '（尚未生效）';
+    });
+    document.querySelectorAll('table.source-config tbody tr').forEach(function(row){
+      var name = row.querySelector('.src-name');
+      var input = row.querySelector('.url-input');
+      if (name && input && !input.getAttribute('aria-label')) input.setAttribute('aria-label', name.textContent.trim() + ' URL');
+    });
+    document.querySelectorAll('[role="tablist"]').forEach(function(list){
+      list.setAttribute('role', 'group');
+      list.querySelectorAll('button, [role="tab"], [role="button"]').forEach(function(tab){
+        if (tab.tagName !== 'BUTTON') tab.setAttribute('role', 'button');
+        tab.removeAttribute('aria-selected');
+        tab.setAttribute('aria-pressed', (tab.classList.contains('active') || tab.classList.contains('current')) ? 'true' : 'false');
+      });
+    });
+    if (!a11yObserver) {
+      a11yObserver = new MutationObserver(function(records){
+        records.forEach(function(record){
+          var target = record.target;
+          if (!target.classList) return;
+          if (target.matches('[data-rule-tab],[data-dns-tab],[data-source-tab],[data-source-cat],[data-policy-action],[data-mode],[data-bridge-mode]')) {
+            target.setAttribute('aria-pressed', (target.classList.contains('active') || target.classList.contains('current')) ? 'true' : 'false');
+          }
+          if (target.matches('.nav-item[data-panel]')) {
+            document.querySelectorAll('.nav-item[data-panel]').forEach(function(item){
+              item.removeAttribute('aria-current');
+              if (item.classList.contains('active')) item.setAttribute('aria-current', 'page');
+            });
+          }
+        });
+      });
+      a11yObserver.observe(document.body, {attributes: true, attributeFilter: ['class'], subtree: true});
+    }
+  }
+
+  function tokenPanel(){
+    var panel = document.getElementById('token-panel');
+    if (panel) return panel;
+    panel = document.createElement('div');
+    panel.id = 'token-panel';
+    panel.className = 'live-banner warn';
+    panel.hidden = true;
+    panel.innerHTML = '<label for="token-input">访问令牌</label> <input id="token-input" type="password" autocomplete="off" style="margin:0 6px"> <button type="button" id="token-connect" class="btn ghost sm">连接</button> <span id="token-help">从 causeway web 启动终端复制 token 参数；不写入磁盘。</span>';
+    document.body.insertBefore(panel, banner);
+    panel.querySelector('#token-connect').addEventListener('click', function(){
+      var value = panel.querySelector('#token-input').value.trim();
+      if (!value) return;
+      token = value; authFailed = false;
+      try { sessionStorage.setItem(TOKEN_KEY, token); } catch (e) {}
+      panel.hidden = true; setBanner(''); refresh();
+    });
+    return panel;
+  }
+  function showTokenPanel(){
+    var panel = tokenPanel();
+    if (!panel.hidden) return;
+    panel.hidden = false;
+    var input = panel.querySelector('#token-input');
+    if (input) { input.value = ''; input.focus(); }
+  }
+  function handleUnauthorized(){
+    authFailed = true; token = '';
+    try { sessionStorage.removeItem(TOKEN_KEY); } catch (e) {}
+    setBanner(UNAUTH);
+    showTokenPanel();
+    markOffline('未授权，无法读取本机状态');
+  }
+
+  async function handlersProbe(){ var result = await api('/api/upstream/probe', {}); notify((result.ok ? '上游代理可达 · ' + result.latency_ms + ' ms' : '上游代理不可达') + (result.detail ? '\n' + result.detail : ''), result.ok ? '' : 'error'); }
   var handlers = {
+    'save-node': saveNodeConfig,
+    'save-policy': savePolicyConfig,
+    'save-sources': function(){ return saveSourcesConfig(false); },
+    'save-apply-sources': function(){ return saveSourcesConfig(true); },
+    'add-source': addSource,
+    'apply-dns': function(){ return saveDNSConfig(true); },
+    'save-bridge-policy': saveBridgePolicy,
+    'save-upstream': saveUpstreamConfig,
+    'test-upstream-proxy': handlersProbe,
     'import': async function(){
       var input = document.getElementById('node-url');
       var url = input ? input.value.trim() : '';
@@ -697,10 +1399,6 @@ const liveScript = `<style>
     'bridge-status': async function(){
       var state = await api('/api/network/detect', {});
       notify('网络模式：' + (MODE_NAMES[state.mode] || state.mode) + (state.detail ? '（' + state.detail + '）' : ''));
-    },
-    'test-upstream-proxy': async function(){
-      var result = await api('/api/upstream/probe', {});
-      notify((result.ok ? '上游代理可达 · ' + result.latency_ms + ' ms' : '上游代理不可达') + (result.detail ? '\n' + result.detail : ''), result.ok ? '' : 'error');
     },
     'leak-test': async function(button){
       var result = await api('/api/dns/leak', {});
@@ -769,9 +1467,10 @@ const liveScript = `<style>
   }, true);
 
   var refreshing = false;
+  var refreshPending = false;
   async function refresh(){
-    if (!token || authFailed) { setBanner(UNAUTH); markOffline('未授权，无法读取本机状态'); return; }
-    if (refreshing) return;
+    if (!token || authFailed) { setBanner(UNAUTH); showTokenPanel(); markOffline('未授权，无法读取本机状态'); return; }
+    if (refreshing) { refreshPending = true; return; }
     refreshing = true;
     try {
       render(await api('/api/status'));
@@ -783,6 +1482,7 @@ const liveScript = `<style>
       }
     } finally {
       refreshing = false;
+      if (refreshPending) { refreshPending = false; refresh(); }
     }
   }
   setInterval(function(){ if (document.visibilityState === 'visible') refresh(); }, 15000);

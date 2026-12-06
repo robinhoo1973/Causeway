@@ -9,17 +9,36 @@ import (
 	"testing"
 
 	"github.com/robinhoo1973/causeway/internal/app"
+	"github.com/robinhoo1973/causeway/internal/core"
 )
 
 type fakeBackend struct {
 	app.Backend
-	applied int
+	applied   int
+	sections  map[string]json.RawMessage
+	revisions map[string]string
+	savedNode core.Node
 }
 
 func (f *fakeBackend) Status() app.ServiceStatus {
 	status := app.ServiceStatus{Version: "test"}
 	status.Normalize()
 	return status
+}
+
+func (f *fakeBackend) SaveSection(section string, data json.RawMessage, rev string) error {
+	if f.sections == nil {
+		f.sections = map[string]json.RawMessage{}
+		f.revisions = map[string]string{}
+	}
+	f.sections[section] = data
+	f.revisions[section] = rev
+	return nil
+}
+
+func (f *fakeBackend) SaveNode(node core.Node) (core.NodeView, error) {
+	f.savedNode = node
+	return node.View(), nil
 }
 
 func (f *fakeBackend) Apply() (app.ApplyResult, error) {
@@ -153,5 +172,27 @@ func TestListenAddressPolicy(t *testing.T) {
 	got := launchURL(&net.TCPAddr{IP: net.IPv6loopback, Port: 9000}, "ab")
 	if got != "http://[::1]:9000/#token=ab" {
 		t.Fatalf("launch url = %s", got)
+	}
+}
+
+func TestConfigSectionAndNodeSave(t *testing.T) {
+	backend, handler := newTestServer(t)
+	header := map[string]string{TokenHeader: testToken, "Content-Type": "application/json"}
+	resp := serve(handler, request(http.MethodPost, "/api/config/section",
+		`{"section":"dns","revision":"rev-1","data":{"enabled":true}}`, header))
+	if resp.Code != http.StatusOK {
+		t.Fatalf("save section: %d %s", resp.Code, resp.Body)
+	}
+	if string(backend.sections["dns"]) != `{"enabled":true}` || backend.revisions["dns"] != "rev-1" {
+		t.Fatalf("section captured: %s rev %q", backend.sections["dns"], backend.revisions["dns"])
+	}
+	resp = serve(handler, request(http.MethodPost, "/api/node/save",
+		`{"node":{"server":"example.net","port":443}}`, header))
+	if resp.Code != http.StatusOK || backend.savedNode.Server != "example.net" {
+		t.Fatalf("save node: %d %s", resp.Code, resp.Body)
+	}
+	resp = serve(handler, request(http.MethodPost, "/api/config/section", `{"section":"dns"}`, header))
+	if resp.Code != http.StatusBadRequest {
+		t.Fatalf("empty section should be rejected: %d", resp.Code)
 	}
 }
